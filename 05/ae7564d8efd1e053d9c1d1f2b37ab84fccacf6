@@ -1,0 +1,23 @@
+game.js
+  s_880f08461c9f53::t_64d87917105965 25-26,28,34,151,224-229,237,247-248,251,260-267,269-270,274,280,282,422-423,650,684-685,870-883,986-989,991-993,996,1056-1058
+index.html
+  s_880f08461c9f53::t_ef2eef869c29b5 6-7,76-78,111-137,142,168
+story.js
+  s_880f08461c9f53::t_5e42c679be8f3e 105,150,656-659,663,724
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "05ae7564d8efd1e053d9c1d1f2b37ab84fccacf6",
+  "prompts": {},
+  "sessions": {
+    "s_880f08461c9f53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6219b5b7-24aa-4afa-a92c-f3fca5ff237b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
