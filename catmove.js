@@ -122,7 +122,9 @@ export class CatBody {
       if (!g || g.y < (this.scene.minY ?? -Infinity)) continue;
       const dy = g.y - this.pos.y;
       if (dy > this.STEP_UP) continue;
-      if (this.world.clearance(next.x, Math.max(g.y, this.pos.y) + 0.03 * S, next.z, this.CAT_H) < this.CAT_H) continue;
+      // The map passes headroom of exactly one cat height; walking allows a hair
+      // less so a route under a low bed is never refused by rounding.
+      if (this.world.clearance(next.x, Math.max(g.y, this.pos.y) + 0.03 * S, next.z, this.CAT_H) < 0.96 * this.CAT_H) continue;
       return { x: next.x, z: next.z, y: g.y, normal: g.normal, drop: dy < -this.FALL_SNAP };
     }
     return null;
@@ -300,6 +302,15 @@ export class CatBody {
     // Snagged on a leg or a fold the map did not see: first a small sidestep,
     // then a new route that leaves out the spot it snagged on.
     if (G.still > 0.5 && !(G.detour && now < G.detour.until)) {
+      // A lip a little higher than a step: hop onto the next point.
+      const up = next.p.y - this.pos.y, h = headingOf(dx, dz);
+      if (up > 0.6 * this.STEP_UP && up < this.MAX_UP && d < this.REACH && this.fits(next.p.x, next.p.y, next.p.z, h)) {
+        this.heading = h;
+        this.startJump(next.p.clone(), true);
+        G.still = 0;
+        G.best = Infinity;
+        return null;
+      }
       G.sidesteps = (G.sidesteps || 0) + 1;
       if (G.sidesteps <= 2) {
         const base = headingOf(dx, dz);

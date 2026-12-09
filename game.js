@@ -11,6 +11,7 @@ import { CatBody, angleTo, headingOf } from './catmove.js';
 import { Figures, loadImage } from './figures.js';
 import { Nav, buildNav } from './nav.js';
 import { Blizzard, Snowfall } from './blizzard.js';
+import { Backdrop } from './backdrop.js';
 import { SCENES, ACTS, STAGES, GRADES, MEMORIES } from './story.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,13 +26,17 @@ const testMode = params.has('test');
 // Phones get lighter paintings, fewer pixels, fewer sorts and 30 frames a second.
 const phone = params.has('phone') || matchMedia('(pointer: coarse)').matches;
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: testMode });
-renderer.setPixelRatio(phone ? 1 : Math.min(devicePixelRatio, 1.5));
+// Measurement knobs (verify/perf.cjs): dpr, lite, nosplat, nocss, nocat, uncapped, perf.
+const knob = (k) => params.has(k);
+renderer.setPixelRatio(params.has('dpr') ? Number(params.get('dpr')) : Math.min(devicePixelRatio, phone ? 3 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 $('stage').appendChild(renderer.domElement);
 const canvas = renderer.domElement;
 const scene = new THREE.Scene();
-scene.add(new SparkRenderer({ renderer, minSortIntervalMs: phone ? 70 : 0 }));
+const spark = new SparkRenderer({ renderer });
+scene.add(spark);
+const backdrop = new Backdrop(renderer, spark);
 const camera = new THREE.PerspectiveCamera(42.6, innerWidth / innerHeight, 0.02, 400);
 scene.add(camera);
 const hemi = new THREE.HemisphereLight(0xffeccf, 0x7a5638, 1.05);
@@ -148,7 +153,7 @@ const loaded = {}, loading = {};
 function loadScene(id) {
   loading[id] ??= (async () => {
     const S = SCENES[id];
-    const splat = new SplatMesh({ url: phone ? S.splat.replace(/\.spz$/, '-lite.spz') : S.splat });
+    const splat = new SplatMesh({ url: knob('lite') ? S.splat.replace(/\.spz$/, '-lite.spz') : S.splat });
     splat.visible = false;
     scene.add(splat);
     const navData = fetch(`assets/nav/${id}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -243,6 +248,7 @@ function setShot(name, seconds = 0) {
   cam.base = next;
   cam.t = 0;
   cam.dur = seconds;
+  backdrop.invalidate();
   if (!cam.from) {
     cam.yaw = cam.pitch = 0;
     cam.zoom = fullZoom();
@@ -254,6 +260,29 @@ function setShot(name, seconds = 0) {
   return wait(seconds);
 }
 const qYaw = new THREE.Quaternion(), qPitch = new THREE.Quaternion();
+// The follow camera's turn limits hold for one axis at a time. Turned on both,
+// a corner of the view swings a little past the painting's frame (perspective
+// keystone). This is how far, as a factor on the frame, over every zoom and
+// turn the camera allows for the current set-up; the cached picture is
+// captured that much wider so it covers every view the camera can take.
+const corner = new THREE.Vector3(), qTurn = new THREE.Quaternion();
+function frameSpread() {
+  const B = cam.base, Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * PAINT_ASPECT;
+  const full = fullZoom(), least = Math.min(game.act?.zoomMin ?? ZOOM_MIN, full);
+  let most = 1;
+  for (let i = 0; i <= 12; i++) {
+    const Tv = Tv0 * (least + ((full - least) * i) / 12), Th = Tv * camera.aspect;
+    const maxYaw = Math.max(0, Math.atan(Th0) - Math.atan(Th)), maxPitch = Math.max(0, Math.atan(Tv0) - Math.atan(Tv));
+    for (const yaw of [-maxYaw, maxYaw]) for (const pitch of [-maxPitch, maxPitch]) {
+      qTurn.setFromAxisAngle(V(0, 1, 0), yaw).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), pitch));
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        corner.set(sx * Th, sy * Tv, -1).applyQuaternion(qTurn);
+        most = Math.max(most, Math.abs(corner.x / -corner.z) / Th0, Math.abs(corner.y / -corner.z) / Tv0);
+      }
+    }
+  }
+  return most * 1.003;
+}
 function updateCamera(dt) {
   const B = cam.base;
   if (!B) return;
@@ -268,6 +297,7 @@ function updateCamera(dt) {
   const yawTo = -Math.atan2(local.x, -local.z), pitchTo = Math.atan2(local.y, Math.hypot(local.x, local.z));
   cam.yaw = clamp(damp(cam.yaw, follow ? yawTo : 0, 2.2, dt), -maxYaw, maxYaw);
   cam.pitch = clamp(damp(cam.pitch, follow ? pitchTo : 0, 2.2, dt), -maxPitch, maxPitch);
+  if (cam.lock) { cam.yaw = cam.pitch = 0; cam.zoom = fullZoom(); }
   qYaw.setFromAxisAngle(V(0, 1, 0), cam.yaw);
   qPitch.setFromAxisAngle(V(1, 0, 0), cam.pitch);
   const want = B.q.clone().multiply(qYaw).multiply(qPitch);
@@ -642,6 +672,8 @@ async function setupAct(act) {
   current = await loadScene(act.scene);
   for (const s of Object.values(loaded)) s.splat.visible = s === current;
   keepScenes(act);
+  backdrop.setOccluder(current.pick.geometry);
+  backdrop.invalidate();
   scene.background = new THREE.Color(current.S.background ?? 0x1d1712);
   sun.position.set(...(current.S.sunFrom || [3, 4, -5]));
   body.place(current.world, current.S);
@@ -667,6 +699,12 @@ async function setupAct(act) {
   setGrade(act.grade, 0);
   audio.music(act.music);
   setHint('');
+  if (knob('nosplat')) current.splat.visible = false;
+  if (knob('nocat')) catHolder.visible = false;
+  if (knob('nocss')) {
+    canvas.style.filter = 'none';
+    for (const id of ['wash', 'glaze', 'vignette', 'glows', 'dream', 'storm', 'motes']) $(id).style.display = 'none';
+  }
 }
 
 async function playAct(index) {
@@ -983,19 +1021,116 @@ function update(dt) {
   placePrompt();
 }
 
-let lastFrame = 0, frameMs = 0;
+let lastFrame = 0, frameMs = 0, fpsAt = 0, fpsCount = 0;
+// ?fps shows the real frame rate on the device.
+const fpsEl = params.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), { style: 'position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:99;font:12px monospace;color:#fff;background:rgba(0,0,0,.5);padding:3px 8px;border-radius:6px;pointer-events:none' }) : null;
+// Draw a frame: the cached painting while the camera only turns and zooms
+// from its set-up's point, the live splats while it moves between set-ups.
+let forceLive = false;
+// Texels per screen pixel in the cached painting at the act's tightest zoom.
+// Measured against live frames: at 1:1 the bilinear lookup blurs (edge energy
+// 0.81 of live); 1.25 matches best (46 dB, edges 0.97); above 2 the copy turns
+// over-sharp. Below MIN_TEXELS a frame is drawn live.
+const SUPERSAMPLE = 1.25, MIN_TEXELS = 1.2;
+// knob bias=N: a fixed mip bias (measurement only).
+const biasKnob = params.has('bias') ? Number(params.get('bias')) : null;
+// The splat renderer caps a splat's radius at 512 screen pixels by default.
+// The cap is held at 512 pixels of the act's widest view, so a big soft splat
+// keeps one size whatever the zoom, live or cached.
+const SPLAT_CAP = 512;
+function splatCap() {
+  return (SPLAT_CAP * fullZoom()) / (cam.zoom || fullZoom());
+}
+function backdropHeight(spread) {
+  const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const zoomed = Math.min(game.act?.zoomMin ?? ZOOM_MIN, fullZoom());
+  // knob rt=N: texture height as N x the screen buffer (measurement only).
+  if (params.has('rt')) return Math.round(buf.y * Number(params.get('rt')));
+  const most = Math.min(4096, Math.floor(renderer.capabilities.maxTextureSize / 16 * 9));
+  return Math.min(most, Math.ceil((SUPERSAMPLE * buf.y * spread) / zoomed));
+}
+// Figures standing still are painted into the cached picture with the
+// splats, so a lamp or a plant in front of one covers it exactly as live. A
+// figure that moves, fades or draws itself anew each frame stays out of it.
+function stillFigures() {
+  const out = [];
+  for (const f of figures.all.values()) if (f.holder.visible && !f.path && !f.spec.paint && !f.spec.soft && f.opacity === f.want && f.opacity >= 0.995) out.push(f);
+  return out;
+}
+function figuresKey(still) {
+  if (!still.length) return '';
+  return still.map((f) => `${f.id} ${f.pos.toArray().map((v) => v.toFixed(3))} ${f.flip} ${f.height}`).join('|') + ' ' + figures.tint.getHexString();
+}
+function draw() {
+  spark.maxPixelRadius = splatCap();
+  const moving = cam.from && cam.t < 1;
+  if (knob('live') || forceLive || !current || !cam.base || moving) {
+    if (current) current.splat.visible = !knob('nosplat');
+    renderer.render(scene, camera);
+    return;
+  }
+  // After a new set-up: a few live frames while the splat sort for this
+  // camera position settles, then the painting is captured a tile per frame
+  // (still showing live frames) until the texture is complete.
+  const still = stillFigures(), key = figuresKey(still);
+  if (backdrop.shot !== cam.base || backdrop.key !== key) {
+    // Only the figures changed: the splat sort is already settled.
+    const settled = backdrop.shot === cam.base;
+    backdrop.invalidate();
+    backdrop.shot = cam.base;
+    backdrop.key = key;
+    backdrop.baked = still;
+    backdrop.warm = settled ? 1 : params.has('warm') ? Number(params.get('warm')) : 16;
+  }
+  if (!backdrop.ready) {
+    current.splat.visible = true;
+    if (backdrop.warm > 0) backdrop.warm--;
+    else {
+      if (!backdrop.tiles) {
+        const spread = frameSpread(), h = backdropHeight(spread);
+        backdrop.begin(h, spread, (SPLAT_CAP * (h / spread) * fullZoom()) / renderer.getDrawingBufferSize(new THREE.Vector2()).y);
+      }
+      backdrop.step(scene, new Set([spark, current.splat, ...backdrop.baked.map((f) => f.holder)]), camera);
+    }
+    renderer.render(scene, camera);
+    return;
+  }
+  // A view narrower than the texture serves sharply (a big desktop screen,
+  // zoomed in) is drawn live instead, never softer.
+  if (backdrop.texels(camera) < MIN_TEXELS) {
+    current.splat.visible = true;
+    renderer.render(scene, camera);
+    return;
+  }
+  drawCached();
+}
+// The cached painting, then everything else. Figures baked into the painting
+// still write depth, so the cat goes behind them, but draw no colour.
+function drawCached() {
+  current.splat.visible = false;
+  for (const f of backdrop.baked) { f.mat.colorWrite = false; if (f.shadow) f.shadow.visible = false; }
+  backdrop.render(scene, camera, [spark], biasKnob);
+  for (const f of backdrop.baked) { f.mat.colorWrite = true; if (f.shadow) f.shadow.visible = true; }
+}
+window.__renderOnce = draw;
 renderer.setAnimationLoop((now) => {
-  if (phone && now - lastFrame < 1000 / 31) return;
+  if (phone && !knob('uncapped') && now - lastFrame < 1000 / 61) return;
   lastFrame = now;
   const dt = Math.min(clock.getDelta(), 1 / 20);
   // Held upright, a phone shows the turn-me-sideways card and the game waits.
   if (phone && innerHeight > innerWidth) return;
   const t0 = performance.now();
-  if (game.started) for (let i = 0; i < (testMode ? window.__speed || 1 : 1); i++) update(dt);
-  renderer.render(scene, camera);
+  if (game.started) for (let i = 0; i < (testMode ? window.__speed ?? 1 : 1); i++) update(dt);
+  draw();
+  window.__frames = (window.__frames || 0) + 1;
   frameMs += (performance.now() - t0 - frameMs) * 0.05;
+  if (fpsEl) {
+    fpsCount++;
+    if (now - fpsAt > 1000) { fpsEl.textContent = `${Math.round((fpsCount * 1000) / (now - fpsAt))} fps · ${canvas.width}×${canvas.height}`; fpsAt = now; fpsCount = 0; }
+  }
 });
 addEventListener('resize', () => {
+  backdrop.invalidate();
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
@@ -1055,7 +1190,95 @@ window.__game = {
   get blizzard() { return blizzard; },
   cam,
   phone,
+  backdrop,
+  renderer,
   get frameMs() { return frameMs; },
+  // WebGL cost alone: render and wait for the GPU, n times.
+  benchRender(n = 20) {
+    const gl = renderer.getContext(), t0 = performance.now();
+    for (let i = 0; i < n; i++) { renderer.render(scene, camera); gl.finish(); }
+    return (performance.now() - t0) / n;
+  },
+  // How far the cached painting is from drawing the splats live, same frame.
+  async compare({ cat = true } = {}) {
+    const gl = renderer.getContext(), w = canvas.width, h = canvas.height;
+    const read = () => { const px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+    const shown = catHolder.visible, speed = window.__speed;
+    if (knob('lockcam')) cam.lock = true;
+    // Draw live for a moment so the splats are prepared, and hold the cat still.
+    forceLive = true;
+    await new Promise((r) => setTimeout(r, 1500));
+    window.__speed = 0;
+    await new Promise((r) => setTimeout(r, 100));
+    catHolder.visible = cat;
+    current.splat.visible = true;
+    renderer.render(scene, camera);
+    const live = read();
+    forceLive = false;
+    drawCached();
+    const cached = read();
+    catHolder.visible = shown;
+    window.__speed = speed;
+    let se = 0, off = 0;
+    for (let i = 0; i < live.length; i += 4) {
+      for (let c = 0; c < 3; c++) { const d = live[i + c] - cached[i + c]; se += d * d; if (Math.abs(d) > 16) off++; }
+    }
+    const mse = se / (w * h * 3);
+    // Edge energy: mean |Laplacian| of the green channel. A softer copy scores lower.
+    const edges = (px) => { let e = 0; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = (y * w + x) * 4 + 1; e += Math.abs(4 * px[i] - px[i - 4] - px[i + 4] - px[i - w * 4] - px[i + w * 4]); } return e / ((w - 2) * (h - 2)); };
+    const sharp = +(edges(cached) / edges(live)).toFixed(3);
+    if (window.__keepDiff) {
+      const c2 = document.createElement('canvas'); c2.width = w; c2.height = h;
+      const g = c2.getContext('2d'), im = g.createImageData(w, h);
+      const pack = (src) => { for (let y = 0; y < h; y++) im.data.set(src.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(im, 0, 0); return c2.toDataURL('image/png'); };
+      const diff = new Uint8Array(live.length);
+      for (let i = 0; i < live.length; i += 4) { for (let c = 0; c < 3; c++) diff[i + c] = Math.min(255, Math.abs(live[i + c] - cached[i + c]) * 6); diff[i + 3] = 255; }
+      window.__diff = { live: pack(live), cached: pack(cached), diff: pack(diff) };
+    }
+    return { psnr: +(10 * Math.log10((255 * 255) / Math.max(mse, 1e-9))).toFixed(1), offShare: +(off / (w * h * 3) * 100).toFixed(3), sharp, zoom: +(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(cam.base.fov) / 2)).toFixed(3), texels: +backdrop.texels(camera).toFixed(2), tex: backdrop.rt && [backdrop.rt.width, backdrop.rt.height] };
+  },
+  // The texture itself against a live frame, bypassing the remap (one-to-one case only).
+  async compareTexture() {
+    const gl = renderer.getContext(), w = canvas.width, h = canvas.height;
+    forceLive = true;
+    catHolder.visible = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    window.__speed = 0;
+    renderer.render(scene, camera);
+    const live = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, live);
+    const rt = backdrop.rt, tex = new Uint8Array(rt.width * rt.height * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, tex);
+    forceLive = false;
+    catHolder.visible = true;
+    window.__speed = 1;
+    if (rt.width !== w || rt.height !== h) return { size: [rt.width, rt.height, w, h] };
+    let se = 0;
+    for (let i = 0; i < live.length; i += 4) for (let c = 0; c < 3; c++) { const d = live[i + c] - tex[i + c]; se += d * d; }
+    return { psnr: +(10 * Math.log10((255 * 255) / Math.max(se / (w * h * 3), 1e-9))).toFixed(1) };
+  },
+  // Two live frames a second apart: how steady the live picture is by itself.
+  async compareLive() {
+    const gl = renderer.getContext(), w = canvas.width, h = canvas.height;
+    const read = () => { const px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+    forceLive = true;
+    catHolder.visible = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    const speed = window.__speed;
+    window.__speed = 0;
+    renderer.render(scene, camera);
+    const a = read();
+    await new Promise((r) => setTimeout(r, 1000));
+    renderer.render(scene, camera);
+    const b = read();
+    forceLive = false;
+    catHolder.visible = true;
+    window.__speed = speed;
+    let se = 0;
+    for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 3; c++) { const d = a[i + c] - b[i + c]; se += d * d; }
+    return +(10 * Math.log10((255 * 255) / Math.max(se / (w * h * 3), 1e-9))).toFixed(1);
+  },
+  info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, buffer: [canvas.width, canvas.height] }),
   catSnow,
   get busy() { return game.busy; }
 };
