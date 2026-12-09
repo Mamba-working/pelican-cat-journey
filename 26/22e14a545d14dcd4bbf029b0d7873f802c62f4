@@ -1,0 +1,23 @@
+backdrop.js
+  s_880f08461c9f53::t_03c512a4c9a3da 1-188
+catmove.js
+  s_880f08461c9f53::t_47da37e8998ae6 125-127,305-313
+game.js
+  s_880f08461c9f53::t_92e6b9fbca0218 14,29-31,37-39,156,251,263-285,300,675-676,702-707,1024-1115,1117,1123-1125,1127-1130,1133,1193-1194,1196-1281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "2622e14a545d14dcd4bbf029b0d7873f802c62f4",
+  "prompts": {},
+  "sessions": {
+    "s_880f08461c9f53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6219b5b7-24aa-4afa-a92c-f3fca5ff237b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
