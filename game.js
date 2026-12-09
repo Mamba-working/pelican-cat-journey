@@ -22,14 +22,16 @@ const params = new URLSearchParams(location.search);
 const testMode = params.has('test');
 
 // ---------------------------------------------------------------- renderer
+// Phones get lighter paintings, fewer pixels, fewer sorts and 30 frames a second.
+const phone = params.has('phone') || matchMedia('(pointer: coarse)').matches;
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: testMode });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setPixelRatio(phone ? 1 : Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 $('stage').appendChild(renderer.domElement);
 const canvas = renderer.domElement;
 const scene = new THREE.Scene();
-scene.add(new SparkRenderer({ renderer }));
+scene.add(new SparkRenderer({ renderer, minSortIntervalMs: phone ? 70 : 0 }));
 const camera = new THREE.PerspectiveCamera(42.6, innerWidth / innerHeight, 0.02, 400);
 scene.add(camera);
 const hemi = new THREE.HemisphereLight(0xffeccf, 0x7a5638, 1.05);
@@ -146,7 +148,7 @@ const loaded = {}, loading = {};
 function loadScene(id) {
   loading[id] ??= (async () => {
     const S = SCENES[id];
-    const splat = new SplatMesh({ url: S.splat });
+    const splat = new SplatMesh({ url: phone ? S.splat.replace(/\.spz$/, '-lite.spz') : S.splat });
     splat.visible = false;
     scene.add(splat);
     const navData = fetch(`assets/nav/${id}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -219,7 +221,12 @@ function updateGlows(dt, time) {
 // Each act looks at its painting from where the painter stood. The camera
 // only turns a few degrees to keep the cat in view and glides between
 // set-ups when the story moves on.
-const cam = { base: null, from: null, t: 1, dur: 0, yaw: 0, pitch: 0 };
+// The camera stays where the painter stood. It turns and narrows to keep the
+// cat in view and a fair size on screen, but never past the painting's edges:
+// a zoomed, turned view always lies inside the original frame.
+const PAINT_ASPECT = 16 / 9, ZOOM_MIN = 0.55, CAT_SHARE = phone ? 0.17 : 0.11;
+const cam = { base: null, from: null, t: 1, dur: 0, yaw: 0, pitch: 0, zoom: 1, overview: 0 };
+const fullZoom = () => Math.min(1, PAINT_ASPECT / camera.aspect);
 function shotPose(shot) {
   const q = new THREE.Quaternion();
   if (shot.quaternion) q.set(...shot.quaternion);
@@ -227,7 +234,7 @@ function shotPose(shot) {
     const m = new THREE.Matrix4().lookAt(V(...shot.position), V(...shot.look), V(0, 1, 0));
     q.setFromRotationMatrix(m);
   }
-  return { position: V(...shot.position), q, fov: shot.fov ?? 42.6, pan: shot.pan ?? 0.05, tilt: shot.tilt ?? 0.03, follow: shot.follow ?? 0.35 };
+  return { position: V(...shot.position), q, fov: shot.fov ?? 42.6 };
 }
 function setShot(name, seconds = 0) {
   const shot = current.S.shots[name];
@@ -237,11 +244,12 @@ function setShot(name, seconds = 0) {
   cam.t = 0;
   cam.dur = seconds;
   if (!cam.from) {
+    cam.yaw = cam.pitch = 0;
+    cam.zoom = fullZoom();
     camera.position.copy(next.position);
     camera.quaternion.copy(next.q);
-    camera.fov = next.fov;
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(next.fov) / 2) * cam.zoom));
     camera.updateProjectionMatrix();
-    cam.yaw = cam.pitch = 0;
   }
   return wait(seconds);
 }
@@ -249,26 +257,29 @@ const qYaw = new THREE.Quaternion(), qPitch = new THREE.Quaternion();
 function updateCamera(dt) {
   const B = cam.base;
   if (!B) return;
-  const inv = B.q.clone().invert();
-  const local = V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z).sub(B.position).applyQuaternion(inv);
+  const Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * PAINT_ASPECT;
+  const local = V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z).sub(B.position).applyQuaternion(B.q.clone().invert());
+  const follow = !cam.lock && gameTime > cam.overview;
+  const dist = Math.max(0.3 * body.S, -local.z);
+  const zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * CAT_SHARE * Tv0), Math.min(game.act?.zoomMin ?? ZOOM_MIN, fullZoom()), fullZoom()) : fullZoom();
+  cam.zoom = damp(cam.zoom, zoomTo, 1.3, dt);
+  const Tv = Tv0 * cam.zoom, Th = Tv * camera.aspect;
+  const maxYaw = Math.max(0, Math.atan(Th0) - Math.atan(Th)), maxPitch = Math.max(0, Math.atan(Tv0) - Math.atan(Tv));
   const yawTo = -Math.atan2(local.x, -local.z), pitchTo = Math.atan2(local.y, Math.hypot(local.x, local.z));
-  const lock = cam.lock ? 0 : 1;
-  cam.yaw = damp(cam.yaw, clamp(yawTo * B.follow, -B.pan, B.pan) * lock, 1.6, dt);
-  cam.pitch = damp(cam.pitch, clamp(pitchTo * B.follow, -B.tilt, B.tilt) * lock, 1.6, dt);
+  cam.yaw = clamp(damp(cam.yaw, follow ? yawTo : 0, 2.2, dt), -maxYaw, maxYaw);
+  cam.pitch = clamp(damp(cam.pitch, follow ? pitchTo : 0, 2.2, dt), -maxPitch, maxPitch);
   qYaw.setFromAxisAngle(V(0, 1, 0), cam.yaw);
   qPitch.setFromAxisAngle(V(1, 0, 0), cam.pitch);
   const want = B.q.clone().multiply(qYaw).multiply(qPitch);
-  let pos = B.position, fov = B.fov;
+  let pos = B.position, fov = THREE.MathUtils.radToDeg(2 * Math.atan(Tv));
   if (cam.from && cam.t < 1) {
     cam.t = Math.min(1, cam.t + dt / Math.max(cam.dur, 1e-3));
     const k = smoother(cam.t);
     pos = cam.from.position.clone().lerp(B.position, k);
     want.copy(cam.from.q.clone().slerp(want, k));
-    fov = THREE.MathUtils.lerp(cam.from.fov, B.fov, k);
-    camera.quaternion.copy(want);
-  } else {
-    camera.quaternion.slerp(want, 1 - Math.exp(-dt * 6));
+    fov = THREE.MathUtils.lerp(cam.from.fov, fov, k);
   }
+  camera.quaternion.copy(want);
   camera.position.copy(pos);
   if (Math.abs(camera.fov - fov) > 1e-3) { camera.fov = fov; camera.updateProjectionMatrix(); }
 }
@@ -408,8 +419,8 @@ function setSnow(box, near) {
   snowfall?.dispose();
   nearSnow?.dispose();
   const u = current.S.unit ?? 1;
-  snowfall = box ? new Snowfall(scene, new THREE.Box3(V(...box[0]), V(...box[1])), 5200, 0.075 * u) : null;
-  nearSnow = near ? new Snowfall(scene, new THREE.Box3(V(...near[0]), V(...near[1])), 550, 0.11 * u) : null;
+  snowfall = box ? new Snowfall(scene, new THREE.Box3(V(...box[0]), V(...box[1])), phone ? 2600 : 5200, 0.075 * u) : null;
+  nearSnow = near ? new Snowfall(scene, new THREE.Box3(V(...near[0]), V(...near[1])), phone ? 300 : 550, 0.11 * u) : null;
 }
 function startBlizzard(config) {
   const u = current.S.unit ?? 1;
@@ -636,7 +647,7 @@ async function setupAct(act) {
   body.place(current.world, current.S);
   body.nav = current.nav;
   body.pace = act.pace ?? 1;
-  body.grow(STAGES[act.stage]);
+  body.grow(STAGES[act.stage], act.catSize ?? STAGES[act.stage].size);
   body.teleport(...act.spawn.at, act.spawn.heading ?? 0);
   await placeSister(act.sister);
   pose = null; faceTo = null; held = null; growth = null;
@@ -670,6 +681,8 @@ async function playAct(index) {
   await card({ chapter: act.chapter, title: act.title, line: act.line }, { seconds: testMode ? 0.2 : 2.6, white: Boolean(act.cardWhite) });
   await setupAct(act);
   renderChapter();
+  // Each act opens on the whole painting before the camera finds the cat.
+  cam.overview = gameTime + (testMode ? 0 : 3.2);
   await uncard();
   game.busy = false;
   showBeat();
@@ -854,9 +867,20 @@ function placeMarker() {
   const at = b.label ? (typeof b.label === 'function' ? b.label(D) : b.label) : spotOf(b);
   const lift = b.label ? 0 : 0.22 * (current.S.unit ?? 1);
   const s = V(at[0], at[1] + lift, at[2]).project(camera);
-  const visible = s.z < 1 && Math.abs(s.x) < 1.05 && Math.abs(s.y) < 1.05;
-  marker.classList.toggle('show', visible && !near(b));
-  marker.style.transform = `translate(${(s.x * 0.5 + 0.5) * innerWidth}px, ${(-s.y * 0.5 + 0.5) * innerHeight}px)`;
+  let x = (s.x * 0.5 + 0.5) * innerWidth, y = (-s.y * 0.5 + 0.5) * innerHeight;
+  if (s.z > 1) { x = innerWidth - x; y = innerHeight - y; }
+  // Out of view: pin it to the screen edge as an arrow pointing the way.
+  const m = 40, edge = s.z > 1 || x < m || y < m || x > innerWidth - m || y > innerHeight - m;
+  if (edge) {
+    const cx = innerWidth / 2, cy = innerHeight / 2, dx = x - cx, dy = y - cy;
+    const k = Math.min((cx - m) / Math.max(Math.abs(dx), 1e-3), (cy - m) / Math.max(Math.abs(dy), 1e-3));
+    x = cx + dx * Math.min(k, 1);
+    y = cy + dy * Math.min(k, 1);
+    marker.style.setProperty('--a', `${Math.atan2(dy, dx)}rad`);
+  }
+  marker.classList.toggle('edge', edge);
+  marker.classList.toggle('show', !near(b));
+  marker.style.transform = `translate(${x}px, ${y}px)`;
 }
 // Small things worth a look shimmer once the cat comes close.
 const sparks = [];
@@ -959,10 +983,17 @@ function update(dt) {
   placePrompt();
 }
 
-renderer.setAnimationLoop(() => {
+let lastFrame = 0, frameMs = 0;
+renderer.setAnimationLoop((now) => {
+  if (phone && now - lastFrame < 1000 / 31) return;
+  lastFrame = now;
   const dt = Math.min(clock.getDelta(), 1 / 20);
+  // Held upright, a phone shows the turn-me-sideways card and the game waits.
+  if (phone && innerHeight > innerWidth) return;
+  const t0 = performance.now();
   if (game.started) for (let i = 0; i < (testMode ? window.__speed || 1 : 1); i++) update(dt);
   renderer.render(scene, camera);
+  frameMs += (performance.now() - t0 - frameMs) * 0.05;
 });
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -1022,6 +1053,9 @@ window.__game = {
   keys,
   get memory() { return memory; },
   get blizzard() { return blizzard; },
+  cam,
+  phone,
+  get frameMs() { return frameMs; },
   catSnow,
   get busy() { return game.busy; }
 };

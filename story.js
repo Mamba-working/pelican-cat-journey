@@ -102,7 +102,7 @@ export const SCENES = {
     shots: {
       painting: { position: [0, 0.6152, 0], quaternion: [-0.006011519, -0.000016832, -0.0027999044, 0.999978], fov: 42.6 },
       door: { position: [0, 0.8, -4.6], quaternion: [0, 0.9999519542599846, 0.009802508435994613, 0], fov: 42.6 },
-      window: { position: [1.6, 1.05, -2.6], look: [2.9, 1.1, -6.4], fov: 40, pan: 0.02, tilt: 0.01 }
+      window: { position: [1.6, 1.05, -2.6], look: [2.9, 1.1, -6.4], fov: 40 }
     }
   }
 };
@@ -147,6 +147,7 @@ export const ACTS = [
     stage: 'kitten',
     spawn: { at: [0.35, 2.0, -2.35], heading: Math.PI / 2 },
     sister: { at: [-1.3, 2.13, -2.5], heading: -Math.PI / 2, size: 0.6 },
+    glows: [{ id: 'sister', at: [-1.3, 2.25, -2.5], color: 'rgba(255,224,170,0.85)', size: 0.1, strength: 0.5 }],
     figures: [{ id: 'hand', src: 'lin-hand.webp', at: [2.9, 1.83, -2.2], height: 0.3, ground: false, hidden: true }],
     beats: [
       {
@@ -652,10 +653,14 @@ export const ACTS = [
     spawn: { at: [-3.3, 4.4, -7.4], heading: -Math.PI / 2 },
     snow: [[-9, 3.2, -17], [13, 10, -2]],
     snowNear: [[-4.5, 3.4, -5.6], [4.5, 7.4, -2.2]],
+    // Wide enough to see the rings and the road ahead.
+    zoomMin: 0.8,
+    // A little larger than life, so it reads in the storm on a phone.
+    catSize: 1.45,
     catSnow: 0.12,
     glows: [
       { id: 'house', at: [25.1, 11.0, -39.7], color: 'rgba(255,214,150,0.95)', size: 0.11, strength: 0.75, flicker: 0.1 },
-      { id: 'warm', follow: 'cat', color: 'rgba(255,214,160,0.7)', size: 0.15, strength: 0.5 },
+      { id: 'warm', follow: 'cat', color: 'rgba(255,214,160,0.6)', size: 0.24, strength: 0.6 },
       { id: 'torch', at: [7.6, 4.4, -12.8], color: 'rgba(255,226,170,0.95)', size: 0.14, on: false, strength: 0.9 }
     ],
     beats: [
@@ -716,6 +721,7 @@ export const ACTS = [
       { id: 'wu', rider: 'wu', at: [-6.4, 4.4, -3.3], height: 2.59, shadow: 1.5 }
     ],
     carry: { id: 'lin', offset: BASKET, rear: BASKET_REAR },
+    zoomMin: 0.65,
     beats: [
       {
         id: 'ride',
