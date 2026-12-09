@@ -1,0 +1,55 @@
+README.md
+  s_880f08461c9f53::t_cc564a00f98d53 1-7
+assets/nav/cattery.json
+  s_880f08461c9f53::t_ef70fa31b51bd0 1
+assets/nav/road.json
+  s_880f08461c9f53::t_4f4f5c346322b4 1
+assets/sound/voices.js
+  s_880f08461c9f53::t_a7712fa67e4def 1-59
+audio.js
+  s_880f08461c9f53::t_5f85097de19092 1-203
+blizzard.js
+  s_880f08461c9f53::t_429219f58a129b 1-281
+catmove.js
+  s_880f08461c9f53::t_faff42ed750f9c 1-484
+figures.js
+  s_880f08461c9f53::t_397c60998c1330 1-226
+game.js
+  s_880f08461c9f53::t_16d06024b43bc7 1-1028
+index.html
+  s_880f08461c9f53::t_6408be7ac3040d 1-156
+lib/addons/loaders/GLTFLoader.js
+  s_880f08461c9f53::t_6805714728649e 1-5006
+lib/addons/postprocessing/Pass.js
+  s_880f08461c9f53::t_dfa8ac7bf78753 1-191
+lib/addons/utils/BufferGeometryUtils.js
+  s_880f08461c9f53::t_6ccdbdbfc7d5d8 1-1523
+lib/addons/utils/SkeletonUtils.js
+  s_880f08461c9f53::t_08e1d0d6b050ff 1-496
+nav.js
+  s_880f08461c9f53::t_9077d79707b948 1-287
+riders.js
+  s_880f08461c9f53::t_be75ee7c80f946 1-117
+story.js
+  s_880f08461c9f53::t_0c94ae527b1466 1-738
+tripocat.js
+  s_880f08461c9f53::t_6671d1fb2a5f6c 1-259
+world.js
+  s_880f08461c9f53::t_bc8e04a7597b29 1-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "8d819fdc57cfd0fd45f3a2af6bf79dd879fbd633",
+  "prompts": {},
+  "sessions": {
+    "s_880f08461c9f53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6219b5b7-24aa-4afa-a92c-f3fca5ff237b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
