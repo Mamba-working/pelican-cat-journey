@@ -5,10 +5,26 @@ const FILES = {
   purr: 'assets/sound/purr.m4a',
   lock: 'assets/sound/lockTurn.m4a',
   door: 'assets/sound/catAtDoor.m4a',
-  clock: 'assets/sound/clockTick.m4a'
+  clock: 'assets/sound/clockTick.m4a',
+  paws: 'assets/sfx/paws.m4a'
 };
 const MUSIC = { bach: 'assets/sound/bach-prelude.m4a', swan: 'assets/sound/the-swan.m4a' };
 const LEVEL = { bach: 0.42, swan: 0.5 };
+// Paws: one sprite of CC0 hits (Kenney, Impact Sounds; assets/sfx/CREDITS.txt),
+// fixed slots of 0.4 s, each hit 0.03 s in (played from `skip`, so it sounds
+// at once), [first slot, count] for each kind.
+const PAWS = { slot: 0.4, skip: 0.02, wood: [0, 5], rug: [5, 3], snow: [8, 5], soft: [13, 5], thud: [18, 3] };
+// How a surface sounds under a paw: which hits, how much higher (they were
+// recorded under a person, a cat weighs a twentieth of that), how muffled, how loud.
+const SURFACE = {
+  wood: { hits: 'wood', rate: 1.8, lp: 2600, gain: 0.5 },
+  bench: { hits: 'wood', rate: 2.1, lp: 3400, gain: 0.4 },
+  rug: { hits: 'rug', rate: 1.2, lp: 2200, gain: 0.34 },
+  cloth: { hits: 'rug', rate: 1.4, lp: 2800, gain: 0.3 },
+  soft: { hits: 'soft', rate: 1.6, lp: 1000, gain: 0.34 },
+  snow: { hits: 'snow', rate: 1.3, lp: 7000, gain: 0.5 }
+};
+const STEP = 0.21;
 
 export class GameAudio {
   constructor() {
@@ -94,9 +110,10 @@ export class GameAudio {
     return { src, g };
   }
 
-  loop(name, on, gain = 0.6) {
+  // `key` lets two loops of one sound be switched apart (the story's purr and the player's).
+  loop(name, on, gain = 0.6, key = name) {
     if (!this.ctx) return;
-    const active = this.loops[name];
+    const active = this.loops[key];
     if (on && !active) {
       const buffer = this.buffers[name];
       if (!buffer) return;
@@ -108,16 +125,124 @@ export class GameAudio {
       g.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.3);
       src.connect(g).connect(this.master);
       src.start();
-      this.loops[name] = { src, g };
+      this.loops[key] = { src, g };
     } else if (!on && active) {
       active.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
       active.src.stop(this.ctx.currentTime + 1);
-      delete this.loops[name];
+      delete this.loops[key];
     }
   }
 
   meow(kind = 'adult') {
     this.voices?.play(kind, { level: 0.75 });
+  }
+
+  // One of the cat recordings on a voice of its own, so it never cuts off the
+  // story's meows: `rate` pitch, `pan` across the screen, `lp` a muffle, `cut`
+  // seconds of it at most (the start of a meow is a chirp). With `wind`
+  // (-1 .. 1, the way the wind blows across the screen) a gust takes it:
+  // thinned to a band, pitched down, dragged off to that side and gone before
+  // it ends.
+  async voice(name, { gain = 0.75, rate = 1, pan = 0, lp = 20000, cut = Infinity, wind = null } = {}) {
+    const V = this.voices;
+    if (!this.ctx || !V) return;
+    const buffer = await V.decoded, cue = V.cues[name];
+    if (!buffer || !cue) return;
+    const c = this.ctx, t = c.currentTime, offset = cue[0], length = Math.min(cue[1], cut * rate);
+    const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), p = this.panner(pan);
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    f.frequency.value = lp;
+    g.gain.value = 0;
+    src.connect(f).connect(g).connect(p ?? this.master);
+    p?.connect(this.master);
+    if (wind === null) {
+      f.type = 'lowpass';
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.015);
+      g.gain.setValueAtTime(gain, t + length / rate - 0.09);
+      g.gain.linearRampToValueAtTime(0, t + length / rate);
+    } else {
+      f.type = 'bandpass';
+      f.Q.value = 1.4;
+      f.frequency.setValueAtTime(1500, t);
+      f.frequency.exponentialRampToValueAtTime(480, t + 0.6);
+      src.playbackRate.setValueAtTime(rate, t);
+      src.playbackRate.exponentialRampToValueAtTime(rate * 0.58, t + 0.5);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain * 2.4, t + 0.02);
+      g.gain.setTargetAtTime(0, t + 0.14, 0.15);
+      p?.pan.setValueAtTime(pan, t);
+      p?.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan + 0.9 * wind)), t + 0.7);
+      this.gust(t, pan, wind);
+    }
+    src.start(t, offset, length);
+    src.stop(t + 1.6);
+  }
+
+  // A rush of wind across the screen toward `wind`'s side.
+  gust(t, pan, wind) {
+    const c = this.ctx;
+    if (!this.noise) {
+      this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), p = this.panner(pan);
+    src.buffer = this.noise;
+    f.type = 'bandpass';
+    f.Q.value = 0.9;
+    f.frequency.setValueAtTime(1100, t);
+    f.frequency.exponentialRampToValueAtTime(380, t + 0.9);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.13, t + 0.18);
+    g.gain.setTargetAtTime(0, t + 0.3, 0.22);
+    src.connect(f).connect(g).connect(p ?? this.master);
+    p?.connect(this.master);
+    p?.pan.setValueAtTime(pan, t);
+    p?.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan + wind)), t + 0.9);
+    src.start(t);
+    src.stop(t + 1.4);
+  }
+
+  panner(pan) {
+    if (!this.ctx.createStereoPanner) return null;
+    const p = this.ctx.createStereoPanner();
+    p.pan.value = pan;
+    return p;
+  }
+
+  // A paw coming down on a surface. `size` is the cat's (a kitten 0.6 is
+  // lighter and higher), `weight` how hard, `pan` where across the screen,
+  // `delay` seconds from now.
+  step(surface, { weight = 1, size = 1, pan = 0, delay = 0 } = {}) {
+    const S = SURFACE[surface] || SURFACE.wood, [first, n] = PAWS[S.hits];
+    let i = first + Math.floor(Math.random() * n);
+    if (i === this.lastPaw) i = first + ((i - first + 1) % n);
+    this.lastPaw = i;
+    const rate = S.rate * (1.3 - 0.3 * size) * (0.94 + 0.12 * Math.random());
+    this.hit(i, { rate, lp: S.lp, gain: STEP * S.gain * weight * (0.4 + 0.6 * size) * (0.85 + 0.3 * Math.random()), pan, delay });
+  }
+
+  // A landing: the body's soft thump, then the paws on the surface.
+  land(surface, { weight = 1, size = 1, pan = 0 } = {}) {
+    const [first, n] = PAWS.thud;
+    this.hit(first + Math.floor(Math.random() * n), { rate: 1.5 * (1.3 - 0.3 * size), lp: 1300, gain: STEP * 0.65 * weight * size, pan });
+    this.step(surface, { weight: 1.5 * weight, size, pan });
+  }
+
+  hit(slot, { rate, lp, gain, pan, delay = 0 }) {
+    const buffer = this.buffers.paws;
+    if (!this.ctx || !buffer) return;
+    const c = this.ctx, src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), p = this.panner(pan);
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    f.type = 'lowpass';
+    f.frequency.value = lp;
+    g.gain.value = gain;
+    src.connect(f).connect(g).connect(p ?? this.master);
+    p?.connect(this.master);
+    src.start(c.currentTime + delay, slot * PAWS.slot + PAWS.skip, PAWS.slot - PAWS.skip);
   }
 
   // Wind made of filtered noise; level 0..1 sets how hard it blows.

@@ -4,15 +4,18 @@
 // beats the cat walks to, and each beat is a short script run by the director.
 import * as THREE from 'three';
 import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
-import { makeTripoCat } from './tripocat.js';
+import { makeTripoCat, previewMotion } from './tripocat.js';
 import { World, boundaryGeometry } from './world.js';
 import { GameAudio } from './audio.js';
-import { CatBody, angleTo, headingOf } from './catmove.js';
+import { CatBody, Idler, Gaze, angleTo, headingOf } from './catmove.js';
 import { Figures, loadImage } from './figures.js';
+import { Living } from './living.js';
 import { Nav, buildNav } from './nav.js';
-import { Blizzard, Snowfall } from './blizzard.js';
-import { Backdrop } from './backdrop.js';
-import { SCENES, ACTS, STAGES, GRADES, MEMORIES } from './story.js';
+import { Blizzard, Snowfall, NightLight, PawPrints } from './blizzard.js';
+import { SecondOrder } from './dynamics.js';
+import { Backdrop, Veil } from './backdrop.js';
+import { paintLight, OFF_CAT } from './catlook.js';
+import { SCENES, ACTS, STAGES, GRADES, MEMORIES, CALLS, SURFACES, TAPS } from './story.js';
 
 const $ = (id) => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -21,11 +24,17 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const smoother = (x) => x * x * x * (x * (x * 6 - 15) + 10);
 const params = new URLSearchParams(location.search);
 const testMode = params.has('test');
+// Each stage knows its name: the animator and the way the body turns go by age.
+for (const [age, stage] of Object.entries(STAGES)) stage.age = age;
+// knob posetest=sit|loaf|lick|yawn|stretch|lie|crouch|wiggle|turn|run|look|purr, comma-joined, plus kitten|young|adult:
+// hold the cat in that state where it stands (test only).
+const posetest = testMode && params.get('posetest');
 
 // ---------------------------------------------------------------- renderer
 // Phones get lighter paintings, fewer pixels, fewer sorts and 30 frames a second.
 const phone = params.has('phone') || matchMedia('(pointer: coarse)').matches;
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: testMode });
+// A stencil buffer: the cat marks its pixels, so the floor decals stay off its paws.
+const renderer = new THREE.WebGLRenderer({ antialias: false, stencil: true, powerPreference: 'high-performance', preserveDrawingBuffer: testMode });
 // Measurement knobs (verify/perf.cjs): dpr, lite, nosplat, nocss, nocat, uncapped, perf.
 const knob = (k) => params.has(k);
 renderer.setPixelRatio(params.has('dpr') ? Number(params.get('dpr')) : Math.min(devicePixelRatio, phone ? 3 : 2));
@@ -37,8 +46,11 @@ const scene = new THREE.Scene();
 const spark = new SparkRenderer({ renderer });
 scene.add(spark);
 const backdrop = new Backdrop(renderer, spark);
+const veil = new Veil(renderer);
 const camera = new THREE.PerspectiveCamera(42.6, innerWidth / innerHeight, 0.02, 400);
 scene.add(camera);
+// knob still: the painting holds still (no swaying, drifting or dust).
+const living = knob('still') ? null : new Living(scene, backdrop, renderer);
 const hemi = new THREE.HemisphereLight(0xffeccf, 0x7a5638, 1.05);
 const sun = new THREE.DirectionalLight(0xffd29a, 1.6);
 scene.add(hemi, sun, sun.target);
@@ -52,7 +64,7 @@ camera.add(fill.target);
 const say = (text) => ($('loadText').textContent = text);
 say('正在铺开画…');
 const audio = new GameAudio();
-const figures = new Figures(scene);
+const figures = new Figures(scene, backdrop);
 const riderArt = {};
 const [cat] = await Promise.all([
   makeTripoCat(),
@@ -64,35 +76,12 @@ scene.add(catHolder);
 const body = new CatBody(cat.root);
 
 // Snow settles on the cat's head and back as the blizzard goes on; the fur
-// under it stays visible at the edges.
-const catSnow = { value: 0 };
-cat.root.traverse((o) => {
-  if (!o.isMesh) return;
-  for (const m of [].concat(o.material)) {
-    m.onBeforeCompile = (shader) => {
-      shader.uniforms.uSnow = catSnow;
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uSnow;')
-        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-          {
-            vec3 upView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-            float up = dot(normal, upView);
-            #ifdef USE_MAP
-              float grain = fract(sin(dot(floor(vMapUv * 80.0), vec2(12.9898, 78.233))) * 43758.5453);
-            #else
-              float grain = 0.5;
-            #endif
-            float cover = uSnow * (0.3 + 0.7 * smoothstep(-0.15, 0.55, up + (grain - 0.5) * 0.45));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 1.0), clamp(cover, 0.0, 0.94));
-          }`);
-    };
-    m.needsUpdate = true;
-  }
-});
+// under it stays visible at the edges (drawn by catlook.js).
+const catSnow = cat.root.userData.look.snow;
 let shiver = 0, snowTo = null;
 
 // The sister in the cattery: the same cat, warmer fur, staying in her nest.
-const sister = { cat: null, holder: new THREE.Group(), pose: null, face: null, heading: 0, on: false };
+const sister = { cat: null, holder: new THREE.Group(), pose: null, face: null, heading: 0, on: false, callT: 0 };
 scene.add(sister.holder);
 sister.holder.visible = false;
 async function placeSister(spec) {
@@ -101,12 +90,13 @@ async function placeSister(spec) {
   if (!spec) return;
   if (!sister.cat) {
     sister.cat = await makeTripoCat();
-    sister.cat.root.traverse((o) => {
-      if (!o.isMesh) return;
-      o.material = o.material.clone();
-      o.material.color.set(0xffdcb8);
-    });
+    sister.cat.root.userData.look.fur.set(0xffdcb8);
     sister.holder.add(sister.cat.root);
+    // Her own contact shadow, turning with her.
+    sister.shadow = new THREE.Mesh(shadow.geometry, shadow.material.clone());
+    sister.shadow.renderOrder = shadow.renderOrder;
+    sister.shadow.rotation.x = -Math.PI / 2;
+    sister.holder.add(sister.shadow);
   }
   const u = current.S.unit ?? 1;
   const g = current.world.landing(spec.at[0], spec.at[1] + 0.2 * u, spec.at[2], 1 * u, 0.05 * u);
@@ -114,6 +104,8 @@ async function placeSister(spec) {
   sister.heading = spec.heading ?? 0;
   sister.cat.root.scale.setScalar(0.36 * u * (spec.size ?? 0.55));
   sister.cat.root.updateMatrix();
+  sister.shadow.position.y = 0.012 * u;
+  sister.shadow.scale.set(0.3 * u * (spec.size ?? 0.55), 0.46 * u * (spec.size ?? 0.55), 1);
   sister.pose = { kind: 'crouch', t: 0 };
 }
 function updateSister(dt) {
@@ -130,24 +122,61 @@ function updateSister(dt) {
     else if (sister.pose.kind === 'crouch') motion.rest = 0.38 * smoother(clamp(t / 0.6, 0, 1));
     else if (sister.pose.kind === 'look') motion.glance = 0.25 * Math.sin(t * 1.3);
   }
+  motion.call = clamp(sister.callT, 0, 0.58);
+  sister.callT = Math.max(0, sister.callT - dt);
   sister.cat.animate(dt, gameTime, motion);
 }
 
+// The contact shadow: a wide soft penumbra, a long core under the body, and
+// a denser spot under each pair of paws. Multiplied into the floor in a warm
+// dark brown, so the painting's own colour stays under it.
 const shadowTex = (() => {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
-  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(0,0,0,0.85)');
-  grad.addColorStop(0.55, 'rgba(0,0,0,0.38)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 128);
+  const blob = (y, rx, ry, a) => {
+    g.setTransform(rx / ry, 0, 0, 1, 64, y);
+    const grad = g.createRadialGradient(0, 0, 0, 0, 0, ry);
+    grad.addColorStop(0, `rgba(255,255,255,${a})`);
+    grad.addColorStop(0.5, `rgba(255,255,255,${a * 0.55})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(-ry, -ry, 2 * ry, 2 * ry);
+  };
+  blob(64, 63, 63, 0.35);
+  blob(64, 30, 52, 0.55);
+  blob(34, 19, 19, 0.65);
+  blob(94, 19, 19, 0.65);
   return new THREE.CanvasTexture(c);
 })();
-const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex, color: 0x3b2416, transparent: true, depthWrite: false, opacity: 0.5 }));
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex, color: 0x94705a, transparent: true, depthWrite: false, opacity: 0.9, blending: THREE.MultiplyBlending, premultipliedAlpha: true, ...OFF_CAT }));
 shadow.renderOrder = 20;
 scene.add(shadow);
+// Under a grade's lantern (GRADES lantern[2]) the light also falls on the
+// floor around the cat in a soft warm pool, screened over the painting
+// beneath the contact shadow, as round Octopath's lamp-lit figures.
+const pool = new THREE.Mesh(shadow.geometry, new THREE.MeshBasicMaterial({
+  map: (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.4, 'rgba(255,255,255,0.55)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })(),
+  transparent: true, depthWrite: false, opacity: 0, premultipliedAlpha: true, ...OFF_CAT,
+  blending: THREE.CustomBlending, blendSrc: THREE.OneMinusDstColorFactor, blendDst: THREE.OneFactor,
+  // Wider than the ground is flat: pulled toward the camera so the floor's
+  // bumps do not cut it (live frames draw no floor depth, so it would pop);
+  // the stencil keeps it off the cat standing in it.
+  polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16
+}));
+pool.renderOrder = 19;
+scene.add(pool);
+let lanternPool = 0;
 
 const loaded = {}, loading = {};
 function loadScene(id) {
@@ -173,6 +202,7 @@ let gradeNow = null;
 function setGrade(name, seconds = 0) {
   const G = GRADES[name];
   gradeNow = G;
+  living?.setGrade(name, G);
   canvas.style.transition = `filter ${seconds}s ease-in-out`;
   canvas.style.filter = G.filter;
   for (const [id, color] of [['wash', G.mul], ['glaze', G.soft]]) {
@@ -230,8 +260,35 @@ function updateGlows(dt, time) {
 // cat in view and a fair size on screen, but never past the painting's edges:
 // a zoomed, turned view always lies inside the original frame.
 const PAINT_ASPECT = 16 / 9, ZOOM_MIN = 0.55, CAT_SHARE = phone ? 0.17 : 0.11;
-const cam = { base: null, from: null, t: 1, dur: 0, yaw: 0, pitch: 0, zoom: 1, overview: 0 };
+// The follow camera is handled like a person would: the cat moves about a
+// window in the middle of the frame (x, y as shares of the half view) and the
+// camera keeps still until it leaves; a small widening of the right size
+// (zoom) is let be, a narrowing never (a narrower view may turn further, and
+// so keeps the cat off the edges). Once the cat settles the window closes in
+// and the frame comes to rest on it. The frame leads where the cat is going
+// (seconds of its speed, which also make up for the easing's lag) and leans
+// toward the next beat (a share of the way there, the way counted up to one
+// unit), by at most a share of the half view. Whatever the window and the
+// lead, the cat itself stays within KEEP of the middle (shares of the half
+// view) wherever the painting's edges allow.
+const DEAD = { x: 0.2, y: 0.14, zoom: 0.035 }, LEAD = { time: 1, beat: 0.2, view: 0.3 }, KEEP = { x: 0.42, y: 0.4 };
+const cam = {
+  base: null, from: null, t: 1, dur: 0, yaw: 0, pitch: 0, zoom: 1, overview: 0,
+  // Where the window sits, and where the camera is heading inside its limits.
+  aimYaw: 0, aimPitch: 0, aimZoom: 1, ground: null, rest: 0, last: V(), vel: V(), lead: V(),
+  // Second-order easing (dynamics.js): no overshoot, a soft start; the height
+  // answers a little sooner, so a landing is caught up without a lurch.
+  ease: { yaw: new SecondOrder(0.6, 1, 0), pitch: new SecondOrder(0.6, 1, 0.5), zoom: new SecondOrder(0.4, 1, 0) }
+};
+const camInv = new THREE.Quaternion(), camLocal = V(), camFocus = V(), camLead = V();
 const fullZoom = () => Math.min(1, PAINT_ASPECT / camera.aspect);
+function settleCamera() {
+  cam.yaw = cam.pitch = cam.aimYaw = cam.aimPitch = 0;
+  cam.zoom = cam.aimZoom = fullZoom();
+  cam.ease.yaw.reset(0);
+  cam.ease.pitch.reset(0);
+  cam.ease.zoom.reset(cam.zoom);
+}
 function shotPose(shot) {
   const q = new THREE.Quaternion();
   if (shot.quaternion) q.set(...shot.quaternion);
@@ -249,9 +306,13 @@ function setShot(name, seconds = 0) {
   cam.t = 0;
   cam.dur = seconds;
   backdrop.invalidate();
+  living?.setShot(name);
   if (!cam.from) {
-    cam.yaw = cam.pitch = 0;
-    cam.zoom = fullZoom();
+    settleCamera();
+    cam.ground = null;
+    cam.last.copy(body.pos);
+    cam.vel.set(0, 0, 0);
+    cam.lead.set(0, 0, 0);
     camera.position.copy(next.position);
     camera.quaternion.copy(next.q);
     camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(next.fov) / 2) * cam.zoom));
@@ -287,17 +348,52 @@ function updateCamera(dt) {
   const B = cam.base;
   if (!B) return;
   const Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * PAINT_ASPECT;
-  const local = V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z).sub(B.position).applyQuaternion(B.q.clone().invert());
+  const u = body.S, inv = camInv.copy(B.q).invert(), J = body.jump;
+  // Height from where the cat last stood: a jump up is framed once it lands;
+  // a jump down, whose landing is known, from the top of its arc.
+  if (body.mode === 'ground' || body.mode === 'held' || cam.ground === null) cam.ground = body.pos.y;
+  else if (J && J.to.y < J.from.y && J.t > 0.4 * J.dur) cam.ground = J.to.y;
+  // Its speed from how far it went, whatever moved it (a step, a jump, the
+  // basket); a jump across the scene is a teleport, not speed.
+  const vx = (body.pos.x - cam.last.x) / Math.max(dt, 1e-4), vz = (body.pos.z - cam.last.z) / Math.max(dt, 1e-4);
+  const teleport = Math.hypot(vx, vz) > 6 * u;
+  cam.last.copy(body.pos);
+  cam.vel.x = damp(cam.vel.x, teleport ? 0 : vx, 4, dt);
+  cam.vel.z = damp(cam.vel.z, teleport ? 0 : vz, 4, dt);
+  const lead = camLead.set(cam.vel.x * LEAD.time, 0, cam.vel.z * LEAD.time);
+  const b = game.busy ? null : beatNow();
+  if (b) {
+    const at = spotOf(b), dx = at[0] - body.pos.x, dz = at[2] - body.pos.z, d = Math.hypot(dx, dz);
+    if (d > 1e-3) { lead.x += (dx * LEAD.beat * Math.min(d, u)) / d; lead.z += (dz * LEAD.beat * Math.min(d, u)) / d; }
+  }
+  cam.lead.lerp(lead, 1 - Math.exp(-2 * dt));
+  const local = camLocal.set(body.pos.x, cam.ground + body.BODY_Y, body.pos.z).sub(B.position).applyQuaternion(inv);
+  const focus = camFocus.set(body.pos.x + cam.lead.x, cam.ground + body.BODY_Y, body.pos.z + cam.lead.z).sub(B.position).applyQuaternion(inv);
   const follow = !cam.lock && gameTime > cam.overview;
+  cam.rest = body.speed < 0.05 * u && body.mode === 'ground' ? cam.rest + dt : 0;
+  const narrow = 1 - 0.6 * smoother(clamp((cam.rest - 1.5) / 2.5, 0, 1));
   const dist = Math.max(0.3 * body.S, -local.z);
-  const zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * CAT_SHARE * Tv0), Math.min(game.act?.zoomMin ?? ZOOM_MIN, fullZoom()), fullZoom()) : fullZoom();
-  cam.zoom = damp(cam.zoom, zoomTo, 1.3, dt);
+  const least = Math.min(game.act?.zoomMin ?? ZOOM_MIN, fullZoom());
+  const zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * CAT_SHARE * Tv0), least, fullZoom()) : fullZoom();
+  const band = DEAD.zoom * narrow;
+  cam.aimZoom = follow ? clamp(cam.aimZoom, zoomTo - band, zoomTo) : zoomTo;
+  cam.zoom = clamp(cam.ease.zoom.update(dt, clamp(cam.aimZoom, least, fullZoom())), least, fullZoom());
   const Tv = Tv0 * cam.zoom, Th = Tv * camera.aspect;
   const maxYaw = Math.max(0, Math.atan(Th0) - Math.atan(Th)), maxPitch = Math.max(0, Math.atan(Tv0) - Math.atan(Tv));
-  const yawTo = -Math.atan2(local.x, -local.z), pitchTo = Math.atan2(local.y, Math.hypot(local.x, local.z));
-  cam.yaw = clamp(damp(cam.yaw, follow ? yawTo : 0, 2.2, dt), -maxYaw, maxYaw);
-  cam.pitch = clamp(damp(cam.pitch, follow ? pitchTo : 0, 2.2, dt), -maxPitch, maxPitch);
-  if (cam.lock) { cam.yaw = cam.pitch = 0; cam.zoom = fullZoom(); }
+  if (follow) {
+    // Where the cat is, led toward where it goes by at most a share of the view.
+    const halfX = Math.atan(Th), halfY = Math.atan(Tv);
+    const yawCat = -Math.atan2(local.x, -local.z), pitchCat = Math.atan2(local.y, Math.hypot(local.x, local.z));
+    const yawTo = clamp(-Math.atan2(focus.x, -focus.z), yawCat - LEAD.view * halfX, yawCat + LEAD.view * halfX);
+    const pitchTo = clamp(Math.atan2(focus.y, Math.hypot(focus.x, focus.z)), pitchCat - LEAD.view * halfY, pitchCat + LEAD.view * halfY);
+    const wx = DEAD.x * halfX * narrow, wy = DEAD.y * halfY * narrow;
+    const kx = KEEP.x * halfX, ky = KEEP.y * halfY;
+    cam.aimYaw = clamp(clamp(clamp(cam.aimYaw, yawTo - wx, yawTo + wx), yawCat - kx, yawCat + kx), -maxYaw, maxYaw);
+    cam.aimPitch = clamp(clamp(clamp(cam.aimPitch, pitchTo - wy, pitchTo + wy), pitchCat - ky, pitchCat + ky), -maxPitch, maxPitch);
+  } else cam.aimYaw = cam.aimPitch = 0;
+  cam.yaw = clamp(cam.ease.yaw.update(dt, cam.aimYaw), -maxYaw, maxYaw);
+  cam.pitch = clamp(cam.ease.pitch.update(dt, cam.aimPitch), -maxPitch, maxPitch);
+  if (cam.lock) settleCamera();
   qYaw.setFromAxisAngle(V(0, 1, 0), cam.yaw);
   qPitch.setFromAxisAngle(V(1, 0, 0), cam.pitch);
   const want = B.q.clone().multiply(qYaw).multiply(qPitch);
@@ -329,46 +425,358 @@ function setHint(text) {
   $('hint').classList.toggle('show', Boolean(text));
 }
 
+// A memory opens like a page of the cat's own: the scene closes in on the cat
+// (the veil, backdrop.js), lingers on it a moment and goes, motes of light
+// lifting off the seam; the clip comes up on a sheet of paper with its words.
+// Closing runs it backwards and the painting grows back out from the cat.
+// Dark chapter cards stand on the same dusk. Real time, in step with the CSS.
+const pause = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+const EASE = { inOut: (k) => k * k * (3 - 2 * k), in: (k) => k * k, out: (k) => 1 - (1 - k) * (1 - k) };
+const fade = { from: 0, to: 0, t0: 0, ms: 0, ease: EASE.inOut, done: null, motes: 0 };
+
+// The canvas is graded by CSS (setGrade: its filter, then the wash and the
+// glaze over it), and the veil is drawn under that grade. Its dusk and its
+// light are tinted beforehand so they come out as the page's own dusk and a
+// warm light on every grade: the hand-over to the CSS dusk does not show.
+const DUSK = [0x241911, 0x140e0a, 0x0b0806].map((hex) => [hex >> 16, (hex >> 8) & 255, hex & 255].map((v) => v / 255));
+const EMBER = [1, 0.62, 0.32];
+const rgba = (css) => css.match(/[\d.]+/g).map(Number);
+function graded(rgb, G) {
+  let c = rgb;
+  for (const [, fn, arg] of G.filter.matchAll(/(\w+)\(([\d.]+)\)/g)) {
+    const a = Number(arg), [r, g, b] = c;
+    if (fn === 'brightness') c = c.map((x) => x * a);
+    else if (fn === 'contrast') c = c.map((x) => (x - 0.5) * a + 0.5);
+    else if (fn === 'saturate') c = [
+      (0.213 + 0.787 * a) * r + (0.715 - 0.715 * a) * g + (0.072 - 0.072 * a) * b,
+      (0.213 - 0.213 * a) * r + (0.715 + 0.285 * a) * g + (0.072 - 0.072 * a) * b,
+      (0.213 - 0.213 * a) * r + (0.715 - 0.715 * a) * g + (0.072 + 0.928 * a) * b
+    ];
+    c = c.map((x) => clamp(x, 0, 1));
+  }
+  const mul = rgba(G.mul), soft = rgba(G.soft);
+  return c.map((x, i) => {
+    x *= 1 - mul[3] + (mul[3] * mul[i]) / 255;
+    const s = soft[i] / 255, D = x <= 0.25 ? ((16 * x - 12) * x + 4) * x : Math.sqrt(x);
+    return x + (s <= 0.5 ? -(1 - 2 * s) * x * (1 - x) : (2 * s - 1) * (D - x)) * soft[3];
+  });
+}
+// What to draw so that it shows as `rgb` through the grade.
+function ungraded(rgb, G) {
+  let c = rgb;
+  for (let i = 0; i < 8; i++) { const g = graded(c, G); c = c.map((x, k) => clamp((x * (rgb[k] + 0.002)) / (g[k] + 0.002), 0, 1)); }
+  return c;
+}
+// The veil closes in on the cat and grows back from it, tinted for the grade on now.
+function aim() {
+  const s = V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z).project(camera);
+  veil.center = [clamp(s.x * 0.5 + 0.5, 0.15, 0.85), clamp(0.5 - s.y * 0.5, 0.2, 0.8)];
+  const base = ungraded(DUSK[1], gradeNow), lit = ungraded(DUSK[1].map((v, i) => v + EMBER[i] * 0.3), gradeNow);
+  veil.tint(DUSK.map((c) => ungraded(c, gradeNow)), lit.map((v, i) => (v - base[i]) / 0.3));
+}
+// Resolves true when it gets there, false when another one takes over.
+function dissolve(to, seconds, ease = 'inOut') {
+  fade.done?.(false);
+  Object.assign(fade, { from: veil.dissolve, to, t0: performance.now(), ms: seconds * 1000, ease: EASE[ease] });
+  return new Promise((resolve) => { fade.done = resolve; });
+}
+// Straight to open (0) or shut (1), under something that hides the change.
+function shut(to) {
+  const done = fade.done;
+  fade.done = null;
+  done?.(false);
+  aim();
+  veil.dissolve = to;
+}
+function updateFade(now, dt) {
+  if (!fade.done) return;
+  const k = Math.min(1, (now - fade.t0) / Math.max(fade.ms, 1));
+  veil.dissolve = fade.from + (fade.to - fade.from) * fade.ease(k);
+  // About sixteen motes a second while the seam is on screen.
+  fade.motes += veil.dissolve > 0.01 && veil.dissolve < 0.995 ? dt * 16 : 0;
+  for (; fade.motes >= 1; fade.motes--) mote();
+  if (k >= 1) { const done = fade.done; fade.done = null; done(true); }
+}
+// A mote of light lifting off the seam, drifting up and going out.
+function mote() {
+  let at = null;
+  for (let i = 0; i < 4 && !at; i++) at = veil.seamPoint(Math.random() * Math.PI * 2);
+  if (!at) return;
+  const el = document.createElement('i'), size = 3.5 + Math.random() ** 2 * 6;
+  el.style.width = el.style.height = size.toFixed(1) + 'px';
+  $('embers').appendChild(el);
+  const x = at[0] * innerWidth - size / 2, y = at[1] * innerHeight - size / 2;
+  const rise = 30 + Math.random() * 80, drift = (Math.random() - 0.5) * 50, sway = (Math.random() - 0.5) * 16;
+  el.animate([
+    { transform: `translate(${x}px, ${y}px)`, opacity: 0 },
+    { transform: `translate(${x + sway}px, ${y - rise * 0.3}px)`, opacity: 0.9, offset: 0.2 },
+    { transform: `translate(${x + drift}px, ${y - rise}px) scale(0.4)`, opacity: 0 }
+  ], { duration: 1300 + Math.random() * 1200, easing: 'cubic-bezier(.3,.5,.5,1)' }).onfinish = () => el.remove();
+}
+// The scene closes in on the cat, lingers on it, and goes. Resolves as the
+// last of it starts to go, which is when whatever comes next can rise.
+async function burn(seconds = 0.75) {
+  aim();
+  if (await dissolve(veil.at(0.15), seconds)) dissolve(1, 0.5, 'in');
+}
+// The scene grows back out from the cat; its marks come back on the way.
+let pending = 0;
+function reveal(seconds = 1.2) {
+  clearTimeout(pending);
+  aim();
+  setTimeout(() => { if (fade.to === 0 && !memory) document.body.classList.remove('remembering'); }, seconds * 450);
+  return dissolve(0, seconds, 'out');
+}
+// After a memory or a film the scene comes back by itself, unless a card
+// follows at once: then the dusk goes straight to the card.
+function revealSoon() {
+  clearTimeout(pending);
+  pending = setTimeout(reveal, 60);
+}
+
+// The page: warm paper with a torn (deckled) edge, a lighter fringe and loose
+// fibres along it, faint grain and an aged rim, drawn once per memory at the
+// page's size. Its shadow is CSS (.leaf::before).
+let grainTile = null;
+function drawPaper(cv, w, h) {
+  const pad = 4, dpr = Math.min(devicePixelRatio, 2), K = 1.8;
+  cv.width = Math.round((w + 2 * pad) * dpr);
+  cv.height = Math.round((h + 2 * pad) * dpr);
+  Object.assign(cv.style, { left: -pad + 'px', top: -pad + 'px', width: w + 2 * pad + 'px', height: h + 2 * pad + 'px' });
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, pad * dpr, pad * dpr);
+  // Each edge wanders on two scales, long shallow waves and small bites with
+  // now and then a deeper nick, and meets the next edge at a shared corner.
+  const edge = (len) => {
+    const n = Math.ceil(len / 2) + 1, phase = Math.random() * 6.3, d = [];
+    let bite = 0, nick = 0;
+    for (let i = 0; i < n; i++) {
+      bite = bite * 0.6 + (Math.random() - 0.5) * 0.9;
+      if (nick <= 0 && Math.random() < 0.025) nick = 2 + Math.floor(Math.random() * 3);
+      const s = (i / (n - 1)) * len, deep = nick-- > 0 ? 1 + Math.random() : 0;
+      d.push(Math.sin(s / 23 + phase) * 0.6 + Math.sin(s / 9.7 + phase * 2) * 0.3 + bite + deep);
+    }
+    return d.map((v, i) => K + Math.max(0.4 - K, v - d[0] - ((d[n - 1] - d[0]) * i) / (n - 1)));
+  };
+  const sides = [
+    [edge(w), (s, d) => [K + s * (w - 2 * K), d], [0, -1]],
+    [edge(h), (s, d) => [w - d, K + s * (h - 2 * K)], [1, 0]],
+    [edge(w), (s, d) => [w - K - s * (w - 2 * K), h - d], [0, 1]],
+    [edge(h), (s, d) => [d, h - K - s * (h - 2 * K)], [-1, 0]]
+  ];
+  const page = new Path2D();
+  page.moveTo(K, K);
+  for (const [ds, at] of sides) ds.forEach((d, i) => page.lineTo(...at(i / (ds.length - 1), d)));
+  page.closePath();
+  g.fillStyle = '#efe2c9';
+  g.fill(page);
+  g.save();
+  g.clip(page);
+  const aged = g.createRadialGradient(w / 2, h * 0.42, Math.min(w, h) * 0.15, w / 2, h / 2, Math.hypot(w, h) * 0.58);
+  aged.addColorStop(0, 'rgba(255,251,240,0.4)');
+  aged.addColorStop(0.7, 'rgba(255,240,215,0)');
+  aged.addColorStop(1, 'rgba(150,98,48,0.26)');
+  g.fillStyle = aged;
+  g.fillRect(0, 0, w, h);
+  if (!grainTile) {
+    grainTile = document.createElement('canvas');
+    grainTile.width = grainTile.height = 96;
+    const t = grainTile.getContext('2d'), img = t.createImageData(96, 96);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.random(), dark = v < 0.5;
+      img.data.set(dark ? [92, 62, 34] : [255, 250, 238], i);
+      img.data[i + 3] = Math.abs(v - 0.5) ** 2 * (dark ? 150 : 90);
+    }
+    t.putImageData(img, 0, 0);
+  }
+  // Grain in canvas pixels, not stretched by the scale.
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = g.createPattern(grainTile, 'repeat');
+  g.fillRect(0, 0, cv.width, cv.height);
+  g.setTransform(dpr, 0, 0, dpr, pad * dpr, pad * dpr);
+  g.strokeStyle = 'rgba(120,84,48,0.07)';
+  g.lineWidth = 0.6;
+  for (let i = 0; i < 26; i++) {
+    const x = Math.random() * w, y = Math.random() * h, a = Math.random() * Math.PI, l = 8 + Math.random() * 22;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + Math.cos(a + 0.6) * l * 0.5, y + Math.sin(a + 0.6) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l);
+    g.stroke();
+  }
+  // Torn paper shows its lighter core just inside the cut.
+  g.strokeStyle = 'rgba(255,249,234,0.6)';
+  g.lineWidth = 1.6;
+  g.stroke(page);
+  g.restore();
+  // Loose fibres across the cut.
+  g.strokeStyle = 'rgba(244,233,211,0.4)';
+  g.lineWidth = 0.45;
+  for (const [ds, at, [nx, ny]] of sides) {
+    for (let k = 0; k < ds.length / 20; k++) {
+      const i = Math.floor(Math.random() * ds.length), [x, y] = at(i / (ds.length - 1), ds[i]);
+      const out = 0.5 + Math.random() * 1.4, back = 0.6 + Math.random() * 1.6, side = (Math.random() - 0.5) * 5;
+      g.beginPath();
+      g.moveTo(x - nx * back, y - ny * back);
+      g.quadraticCurveTo(x + ny * side * 0.5, y + nx * side * 0.5, x + nx * out + ny * side, y + ny * out + nx * side);
+      g.stroke();
+    }
+  }
+}
+// The clip's own picture without black bars baked into it, read off its
+// first frame: its aspect, and where it sits up and down (object-position).
+function framed(video) {
+  return new Promise((resolve) => {
+    const measure = () => {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (!vw || !vh) return resolve(null);
+      const w = 48, h = Math.min(320, Math.round(vh / 2)), cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      const g = cv.getContext('2d', { willReadFrequently: true });
+      g.drawImage(video, 0, 0, w, h);
+      const px = g.getImageData(0, 0, w, h).data;
+      const black = (y) => { for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (px[i] + px[i + 1] + px[i + 2] > 42) return false; } return true; };
+      let top = 0, bottom = 0;
+      while (top < h / 5 && black(top)) top++;
+      while (bottom < h / 5 && black(h - 1 - bottom)) bottom++;
+      // A row more, so no sliver of a bar is left; a frame black all over (a fade) has no bars.
+      if (top >= h / 5 || bottom >= h / 5) top = bottom = 0;
+      if (top) top++;
+      if (bottom) bottom++;
+      resolve({ aspect: vw / (vh * (1 - (top + bottom) / h)), y: top + bottom ? (100 * top) / (top + bottom) : 50 });
+    };
+    if (video.readyState >= 2) measure();
+    else video.addEventListener('loadeddata', measure, { once: true });
+    video.addEventListener('error', () => resolve(null), { once: true });
+    setTimeout(() => resolve(null), 1500);
+  });
+}
+// The biggest page that fits: frame as wide as allowed, then narrowed until
+// the page with its words fits the height.
+function layoutPage(el, frame) {
+  const aspect = frame?.aspect || 16 / 9, video = el.querySelector('video');
+  const W = innerWidth, H = innerHeight, mat = clamp(Math.round(Math.min(W, H) * 0.028), 9, 18), margin = clamp(H * 0.065, 14, 52);
+  const leaf = el.querySelector('.leaf');
+  if (video) video.style.objectPosition = `50% ${frame?.y ?? 50}%`;
+  el.style.setProperty('--mat', mat + 'px');
+  let fw = Math.min(W * 0.9, 1080) - 2 * mat;
+  for (let i = 0; i < 3; i++) {
+    el.style.setProperty('--fw', Math.round(fw) + 'px');
+    el.style.setProperty('--fh', Math.round(fw / aspect) + 'px');
+    const room = H - 2 * margin - (leaf.offsetHeight - fw / aspect);
+    if (fw / aspect <= room + 0.5) break;
+    fw = room * aspect;
+  }
+  drawPaper(leaf.querySelector('canvas'), leaf.offsetWidth, leaf.offsetHeight);
+}
+
 let memory = null;
-function openMemory(id) {
-  const M = MEMORIES[id];
+async function openMemory(id) {
+  const M = MEMORIES[id], el = $('memory');
+  clearTimeout(pending);
   audio.duck(true);
-  const el = $('memory');
-  el.querySelector('.frames').innerHTML = `<video src="assets/memories/${id}.mp4" muted playsinline autoplay preload="auto"></video>`;
+  el.querySelector('.frames').innerHTML = `<video src="assets/memories/${id}.mp4" muted playsinline preload="auto"></video>`;
   const video = el.querySelector('video');
-  video.play().catch(() => {});
   el.querySelector('h2').textContent = M.title;
   el.querySelector('.note').textContent = M.note;
   el.classList.add('show');
-  return new Promise((resolve) => {
-    memory = { resolve, at: performance.now() };
-    video.addEventListener('ended', () => closeMemory(true));
-    video.addEventListener('error', () => setTimeout(() => closeMemory(true), 2500));
+  document.body.classList.add('remembering');
+  const closed = new Promise((resolve) => { memory = { resolve, at: Infinity, video, frame: null, covered: false }; });
+  video.addEventListener('ended', () => closeMemory(true));
+  video.addEventListener('error', () => setTimeout(() => closeMemory(true), 2500));
+  // The page is laid out and drawn while the scene goes, once the clip's first frame is in.
+  const laid = framed(video).then((frame) => {
+    if (memory?.video !== video) return;
+    memory.frame = frame;
+    layoutPage(el, frame);
   });
+  await burn();
+  // The page rises as the last of the cat goes.
+  await Promise.all([laid, pause(0.4)]);
+  if (memory?.video !== video) return closed;
+  el.classList.add('open');
+  memory.at = performance.now();
+  video.play().catch(() => {});
+  // With the page and its dusk up, nothing of the scene shows: it is not drawn.
+  setTimeout(() => { if (memory?.video === video) memory.covered = true; }, 900);
+  return closed;
 }
 function closeMemory(force = false) {
-  if (!memory || (!force && performance.now() - memory.at < 1500)) return;
-  const el = $('memory');
-  el.classList.remove('show');
-  el.querySelector('video')?.pause();
+  if (!memory || (!force && performance.now() - memory.at < 900)) return;
+  const el = $('memory'), { resolve, video } = memory;
+  memory = null;
+  el.classList.remove('open');
   audio.duck(false);
   body.calmUntil = performance.now() + 450;
-  const { resolve } = memory;
-  memory = null;
-  setTimeout(resolve, 500);
+  // As the page goes, the scene comes back from the cat beneath it.
+  setTimeout(() => {
+    if (!memory) revealSoon();
+    resolve();
+  }, 250);
+  setTimeout(() => {
+    video.remove();
+    if (!memory) el.classList.remove('show');
+  }, 500);
 }
 $('memory').addEventListener('click', () => closeMemory());
+addEventListener('resize', () => { if (memory?.frame) layoutPage($('memory'), memory.frame); });
 
-function card(lines, { seconds = 0, white = false } = {}) {
+// A dark chapter card stands on the dusk a memory opens onto: the scene closes
+// in on the cat first, and afterwards grows back from it. A white card is a
+// sheet of paper laid over the scene. A card after a card turns over: its
+// words go, the sheet changes, the new words come.
+async function card(lines, { seconds = 0, white = false } = {}) {
   const el = $('card');
+  clearTimeout(pending);
+  document.body.classList.add('remembering');
+  if (el.classList.contains('show')) {
+    el.classList.add('swap');
+    await pause(0.5);
+    // The sheet turns (paper to dusk or back) before the new words come.
+    if (el.classList.contains('white') !== white) {
+      el.classList.toggle('white', white);
+      await pause(0.8);
+    }
+  } else if (!white && veil.dissolve < 1) {
+    await burn(0.7);
+    // The card comes up as the last of the cat goes, not over it.
+    await pause(0.35);
+  } else if (white && veil.dissolve >= 1) {
+    // From the dusk (after a memory) the paper spreads out of the middle like
+    // light, instead of the whole frame passing through grey.
+    el.classList.remove('white', 'swap', 'lift');
+    el.classList.add('show');
+    el.getBoundingClientRect();
+  }
+  el.classList.remove('swap', 'lift');
   el.classList.toggle('white', white);
+  // A few words alone ("春天", "又一个冬天") are set larger than a chapter title.
+  el.classList.toggle('word', !lines.chapter && !lines.line && (lines.title || '').length <= 6);
   el.querySelector('.chapter').textContent = lines.chapter || '';
   el.querySelector('.title').textContent = lines.title || '';
   el.querySelector('.line').textContent = lines.line || '';
   el.classList.add('show');
-  return wait(seconds);
+  await wait(seconds);
 }
-function uncard() { $('card').classList.remove('show'); return wait(1.2); }
+async function uncard() {
+  const el = $('card');
+  clearTimeout(pending);
+  if (!el.classList.contains('show')) return;
+  if (el.classList.contains('white')) {
+    // The paper lifts straight off the scene, whole again beneath it.
+    shut(0);
+    document.body.classList.remove('remembering');
+    el.classList.remove('show');
+    return wait(1.2);
+  }
+  // Shut under the card, the scene grows back from the cat as the card lifts.
+  shut(1);
+  el.classList.add('lift');
+  el.classList.remove('show');
+  await pause(0.15);
+  reveal(1.25);
+  await pause(0.75);
+}
 
 // ---------------------------------------------------------------- speech
 // Words in a bubble over whoever says them: the cat, a standee, or a point.
@@ -404,7 +812,8 @@ function updateBubbles() {
 }
 
 // A film clip as part of the story (no memory caption), with the line said
-// over it. Without the clip yet, the line alone on a white card.
+// over it, opened and closed through the veil like a memory. Without the clip
+// yet, the line alone on a white card.
 async function playFilm(id, { line = '', lineAt = 0.4 } = {}) {
   const url = `assets/memories/${id}.mp4`;
   const ok = await fetch(url, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
@@ -412,15 +821,20 @@ async function playFilm(id, { line = '', lineAt = 0.4 } = {}) {
   if (!ok) {
     audio.meow(body.stage.voice);
     await card({ title: line }, { seconds: testMode ? 1 : 4.5, white: true });
-    await uncard();
     audio.duck(false);
+    // The paper lifts, unless the story turns straight to another card.
+    clearTimeout(pending);
+    pending = setTimeout(uncard, 60);
     return;
   }
   const el = $('film');
-  el.querySelector('.frames').innerHTML = `<video src="${url}" muted playsinline autoplay preload="auto"></video>`;
+  el.querySelector('.frames').innerHTML = `<video src="${url}" muted playsinline preload="auto"></video>`;
   el.querySelector('.line').textContent = '';
-  el.classList.add('show');
   const video = el.querySelector('video');
+  document.body.classList.add('remembering');
+  await burn();
+  await pause(0.4);
+  el.classList.add('show');
   video.play().catch(() => {});
   await new Promise((resolve) => {
     let said = false;
@@ -439,18 +853,33 @@ async function playFilm(id, { line = '', lineAt = 0.4 } = {}) {
   el.classList.remove('show');
   el.querySelector('.line').classList.remove('show');
   audio.duck(false);
-  await wait(0.8);
+  await pause(0.9);
+  video.remove();
+  revealSoon();
 }
 
 // ---------------------------------------------------------------- weather
-let blizzard = null, snowfall = null, nearSnow = null, windSaid = '';
-// Snow over the whole road, and bigger flakes close to the lens.
-function setSnow(box, near) {
-  snowfall?.dispose();
-  nearSnow?.dispose();
+let blizzard = null, snowLayers = [], night = null, prints = null, windSaid = '', journeyK = 0, torchFrom = null;
+const gust = new SecondOrder(0.6, 0.9, 0, 0), poolLevel = new SecondOrder(0.4, 1, 0, 0), torchLevel = new SecondOrder(0.5, 1, 0, 0);
+// Snow in three depths (a fine dust over the valley, the flakes around the
+// cat, a few big soft ones near the lens), the night's light on the road, and
+// the cat's prints in the snow. knob nonight: no night light (measurement).
+function setSnow(act) {
+  for (const l of snowLayers) l.dispose();
+  night?.dispose();
+  prints?.dispose();
+  snowLayers = [];
+  night = prints = torchFrom = null;
+  journeyK = 0;
   const u = current.S.unit ?? 1;
-  snowfall = box ? new Snowfall(scene, new THREE.Box3(V(...box[0]), V(...box[1])), phone ? 2600 : 5200, 0.075 * u) : null;
-  nearSnow = near ? new Snowfall(scene, new THREE.Box3(V(...near[0]), V(...near[1])), phone ? 300 : 550, 0.11 * u) : null;
+  if (!act.snow) return;
+  // Far to near, so the nearer flakes are drawn over the farther ones.
+  Object.values(act.snow).forEach((spec, i) => snowLayers.push(new Snowfall(scene, { ...spec, count: spec.count[phone ? 0 : 1], order: 58 + i }, u)));
+  if (act.night && !knob('nonight')) night = new NightLight(scene, act.night, { world: current.world, ground: current.pick.geometry, unit: u, renderer, live: () => current.splat.visible });
+  if (act.prints) prints = new PawPrints(scene, { ...act.prints, unit: u });
+  gust.reset(0);
+  poolLevel.reset(1);
+  torchLevel.reset(0);
 }
 function startBlizzard(config) {
   const u = current.S.unit ?? 1;
@@ -467,7 +896,10 @@ function startBlizzard(config) {
       const say = { warn: '风要来了！快躲到发亮的圈里', open: '被风吹回去了……', safe: '躲好了，等风过去', calm: '往北京走，躲开地上的影子' }[phase];
       if (say && say !== windSaid) { windSaid = say; setHint(say); }
     },
-    onProgress(k) { $('journey').style.setProperty('--k', Math.min(1, k).toFixed(3)); }
+    onProgress(k) {
+      journeyK = Math.max(journeyK, Math.min(1, k));
+      $('journey').style.setProperty('--k', Math.min(1, k).toFixed(3));
+    }
   });
   blizzard.base = base;
   $('journey').classList.add('show');
@@ -478,23 +910,51 @@ function startBlizzard(config) {
     setHint('');
   });
 }
+const windDir = V(-0.93, 0, 0.37), wind = V(), flakeLight = V();
+// The night's pools of light: around the cat, and under the torch that finds it.
+const lights = [{ at: V(), level: 0 }, { at: V(), level: 0, r: 2.2 }];
 function updateWeather(dt) {
-  const strength = blizzard?.active ? blizzard.windStrength : snowfall ? 0.2 : 0;
   if (blizzard?.active) {
     blizzard.update(dt);
     const slow = 0.85 * (1 - 0.25 * catSnow.value);
     body.walkSpeed = blizzard.base.walk * slow;
     body.runSpeed = blizzard.base.run * slow;
   }
-  for (const layer of [snowfall, nearSnow]) {
-    if (!layer) continue;
-    const w = blizzard?.wind || V(-0.93, 0, 0.37);
-    layer.wind.set(w.x * (0.5 + 6 * strength), 0, w.z * (0.5 + 6 * strength));
-    layer.fall = 1.1 + 0.8 * strength;
-    layer.update(dt, gameTime);
+  const snowing = snowLayers.length > 0;
+  // The wind swells into a gust and eases off again; between gusts it still breathes.
+  const g = gust.update(dt, blizzard?.active ? blizzard.windStrength : snowing ? 0.2 : 0);
+  const storm = clamp((g - 0.25) / 0.75, 0, 1);
+  const u = current.S.unit ?? 1;
+  if (snowing) {
+    // Between gusts the air wanders a little; a gust blows straight down the road.
+    const w = blizzard?.wind || windDir, speed = (0.4 + 6.5 * g * g) * (1 + 0.22 * Math.sin(gameTime * 0.7) * Math.sin(gameTime * 1.9)) * u;
+    const turn = (1 - g) * 0.5 * Math.sin(gameTime * 0.23) * Math.sin(gameTime * 0.61 + 1), c = Math.cos(turn), s = Math.sin(turn);
+    wind.set((w.x * c - w.z * s) * speed, 0, (w.x * s + w.z * c) * speed);
+    // Focus on the cat; the flakes around it catch its light.
+    const focus = camera.position.distanceTo(body.pos);
+    flakeLight.set(body.pos.x, body.pos.y + 0.35 * u, body.pos.z);
+    for (const l of snowLayers) l.update(dt, gameTime, { wind, fall: (1.1 + 0.8 * g) * u, density: 0.55 + 0.25 * g, focus, streak: 0.012 + 0.018 * g * g, pool: flakeLight, poolI: 0.55 * poolLevel.y, renderer });
   }
-  $('storm').style.opacity = snowfall ? (0.25 + 0.5 * strength).toFixed(3) : '0';
-  audio.wind(snowfall ? strength : 0);
+  if (night) {
+    // The cat's pool dims while it curls up in the snow; the torch brings its
+    // own once it is held up next to the cat (moved there from where it lit).
+    const [own, torch] = lights;
+    own.level = poolLevel.update(dt, 1 - 0.45 * clamp((catSnow.value - 0.6) / 0.3, 0, 1));
+    const ground = body.world.landing(body.pos.x, body.pos.y + 0.08 * u, body.pos.z, 2 * u, 0.05 * u);
+    own.at.set(body.pos.x, ground ? ground.y : body.pos.y, body.pos.z);
+    const lamp = glows.get('torch');
+    if (lamp?.on && !torchFrom) torchFrom = lamp.at.clone();
+    torch.level = torchLevel.update(dt, lamp?.on && !lamp.at.equals(torchFrom) ? 1 : 0);
+    if (lamp && torch.level > 0.002) {
+      const x = lamp.at.x - 0.85 * u, z = lamp.at.z + 0.15 * u, under = current.world.landing(x, lamp.at.y, z, 3 * u, 0.05 * u);
+      torch.at.set(x, under ? under.y : lamp.at.y - 1.1 * u, z);
+    }
+    night.update(camera, { shot: cam.base, pools: lights, time: gameTime, gust: storm, wind, journey: journeyK });
+  }
+  prints?.update(dt, gameTime, body, 0.115 * u * body.k, 0.03 * u * body.k, renderer);
+  // A gust whitens the air a little more; between gusts the night stays clear and dark.
+  $('storm').style.opacity = snowing ? (0.03 + 0.17 * storm).toFixed(3) : '0';
+  audio.wind(snowing ? g : 0);
   if (snowTo) {
     snowTo.t += dt;
     catSnow.value = THREE.MathUtils.lerp(snowTo.from, snowTo.to, Math.min(1, snowTo.t / snowTo.dur));
@@ -580,7 +1040,7 @@ const D = {
   glow(id, on) { const g = glows.get(id); if (g) g.on = on; },
   sound: (name, gain) => audio.play(name, gain),
   meow() { audio.meow(body.stage.voice); callT = 0.58; },
-  purr: (on) => audio.loop('purr', on, 0.45),
+  purr(on) { purring = on; audio.loop('purr', on, 0.45); },
   bell: () => audio.bell(),
   buzz: () => audio.buzz(),
   music: (name) => audio.music(name),
@@ -674,6 +1134,7 @@ async function setupAct(act) {
   keepScenes(act);
   backdrop.setOccluder(current.pick.geometry);
   backdrop.invalidate();
+  living?.setScene(act.scene, current.S);
   scene.background = new THREE.Color(current.S.background ?? 0x1d1712);
   sun.position.set(...(current.S.sunFrom || [3, 4, -5]));
   body.place(current.world, current.S);
@@ -690,7 +1151,7 @@ async function setupAct(act) {
   for (const g of act.glows || []) addGlow(g);
   blizzard?.stop();
   blizzard = null;
-  setSnow(act.snow || null, act.snowNear || null);
+  setSnow(act);
   $('journey').classList.remove('show');
   catSnow.value = act.catSnow ?? 0;
   snowTo = null;
@@ -751,9 +1212,10 @@ async function runBeat(b) {
   } catch (e) {
     console.error('这一段出了错', b.id, e);
   }
+  if (pose?.kind === 'rest') idler.rose();
   pose = null;
   faceTo = null;
-  audio.loop('purr', false);
+  D.purr(false);
   if (extra) {
     game.seen.add(b.id);
     game.busy = false;
@@ -793,6 +1255,7 @@ function interact() {
 function ending() {
   game.busy = true;
   setHint('');
+  document.body.classList.add('remembering');
   $('ending').classList.add('show');
   audio.duck(true);
 }
@@ -800,6 +1263,7 @@ function ending() {
 // ---------------------------------------------------------------- input
 const keys = new Set();
 addEventListener('keydown', (e) => {
+  rouse();
   if (memory) {
     if (['Space', 'Enter', 'KeyE', 'Escape'].includes(e.code)) closeMemory();
     e.preventDefault();
@@ -808,6 +1272,7 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space') { e.preventDefault(); jumpKey(); }
   if (e.code === 'KeyE' || e.code === 'Enter') interact();
+  if (e.code === 'KeyQ' && !e.repeat) callOut();
   if (e.code === 'KeyM') $('mute').textContent = audio.toggle() ? '声音 开' : '声音 关';
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -840,19 +1305,62 @@ function keyWish() {
   return fwd.multiplyScalar(z / m).addScaledVector(right, x / m).multiplyScalar(run ? body.runSpeed : body.walkSpeed);
 }
 
-// Click or tap a spot: the cat walks there, jumping up or down on the way.
+// Touch first. A tap on the floor walks the cat there, jumping up or down on
+// the way; a tap on a person, a thing or the glowing marker takes it there to
+// do what it does. A finger held on the cat makes it purr.
+const TAP_SLOP = 12, HOLD_MS = 450, MATCH_PX = 40, SNAP_PX = 70, LOOK_LEAD = 0.1;
 let press = null;
-canvas.addEventListener('pointerdown', (e) => { press = { x: e.clientX, y: e.clientY, t: performance.now() }; });
-canvas.addEventListener('pointerup', (e) => {
-  if (!press) return;
-  const moved = Math.hypot(e.clientX - press.x, e.clientY - press.y);
-  press = null;
-  if (moved < 12) clickAt(e.clientX, e.clientY);
+canvas.addEventListener('pointerdown', (e) => {
+  rouse();
+  if (!e.isPrimary) return;
+  press = { x: e.clientX, y: e.clientY, id: e.pointerId, hold: 0, moved: false, purred: false };
+  if (canPurr() && catAt(e.clientX, e.clientY)) {
+    const p = press;
+    p.hold = setTimeout(() => { p.purred = startPurr(); }, HOLD_MS);
+  }
 });
+canvas.addEventListener('pointermove', (e) => {
+  if (!press || e.pointerId !== press.id || Math.hypot(e.clientX - press.x, e.clientY - press.y) < TAP_SLOP) return;
+  press.moved = true;
+  clearTimeout(press.hold);
+  endPurr();
+});
+function release(e, tap) {
+  if (!press || e.pointerId !== press.id) return;
+  const p = press;
+  press = null;
+  clearTimeout(p.hold);
+  if (p.purred) endPurr();
+  else if (tap && !p.moved) clickAt(e.clientX, e.clientY);
+}
+canvas.addEventListener('pointerup', (e) => release(e, true));
+canvas.addEventListener('pointercancel', (e) => release(e, false));
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+const toScreen = (p) => {
+  const s = p.clone().project(camera);
+  return s.z > 1 ? null : { x: (s.x * 0.5 + 0.5) * innerWidth, y: (-s.y * 0.5 + 0.5) * innerHeight };
+};
+// How tall the cat stands on screen, in pixels.
+function catPixels() {
+  const a = toScreen(body.pos), b = toScreen(V(body.pos.x, body.pos.y + body.CAT_H, body.pos.z));
+  return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 40;
+}
+// Is the screen point on the cat? Generously, for a finger.
+function catAt(x, y) {
+  const c = toScreen(V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z));
+  return Boolean(c) && Math.hypot(x - c.x, y - c.y) < Math.max(34, 0.8 * catPixels());
+}
+const catHead = () => V(body.pos.x - Math.sin(body.heading) * body.HALF * 1.4, body.pos.y + body.CAT_H * 0.85, body.pos.z - Math.cos(body.heading) * body.HALF * 1.4);
+const panAt = (p) => { const s = toScreen(p); return s ? clamp((s.x / innerWidth) * 2 - 1, -1, 1) * 0.6 : 0; };
+
 const raycaster = new THREE.Raycaster();
-function pickAt(x, y) {
+function hitAt(x, y) {
   raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
-  const hit = current.pick.cast(raycaster.ray.origin, raycaster.ray.direction, 300);
+  return current.pick.cast(raycaster.ray.origin, raycaster.ray.direction, 300);
+}
+function pickAt(x, y) {
+  const hit = hitAt(x, y);
   if (!hit) return null;
   const u = current.S.unit ?? 1;
   if (hit.normal.y > 0.55) return hit.point;
@@ -864,6 +1372,89 @@ function pickAt(x, y) {
   const g = current.world.landing(front.x, front.y + 0.05 * u, front.z, 3 * u, body.CAT_H);
   return g ? V(front.x, g.y, front.z) : null;
 }
+// Where the floor under the finger is on the cat's map; off the map (a wall,
+// the sky, a table leg) the spot it can get to that lies nearest on screen.
+function groundAt(x, y) {
+  const p = pickAt(x, y), nav = current.nav, S = current.S.unit ?? 1;
+  if (!nav) return p;
+  if (p) {
+    const id = nav.nearest(p, 0.35 * S);
+    if (id >= 0 && nav.at(id).distanceTo(p) < 0.25 * S) return p;
+  }
+  let best = -1, bd = SNAP_PX * SNAP_PX;
+  const q = V();
+  for (const id of nav.reachable(body.pos, { S, maxUp: body.MAX_UP + 0.02 * S, reach: body.REACH + 0.02 * S })) {
+    const s = toScreen(nav.at(id, q));
+    if (!s) continue;
+    const d = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d < bd) { bd = d; best = id; }
+  }
+  return best >= 0 ? nav.at(best) : p;
+}
+// Where a standee's picture has paint, on a coarse grid grown by a cell so a
+// fingertip at its edge still counts.
+const paintMasks = new WeakMap();
+function paintedAt(f, uv) {
+  const img = f.tex.image;
+  if (f.spec.paint || !img) return true;
+  let m = paintMasks.get(img);
+  if (!m) {
+    const W = 24, H = 48, c = Object.assign(document.createElement('canvas'), { width: W, height: H });
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, W, H);
+    const a = g.getImageData(0, 0, W, H).data;
+    m = { W, H, on: new Uint8Array(W * H) };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      if (a[(j * W + i) * 4 + 3] < 60) continue;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (i + di >= 0 && i + di < W && j + dj >= 0 && j + dj < H) m.on[(j + dj) * W + i + di] = 1;
+      }
+    }
+    paintMasks.set(img, m);
+  }
+  return m.on[clamp(Math.floor((1 - uv.y) * m.H), 0, m.H - 1) * m.W + clamp(Math.floor(uv.x * m.W), 0, m.W - 1)] === 1;
+}
+// The person under the finger: a standee where its picture has paint, or the
+// sister in her nest. Returns { id, at } (where to look) or null.
+function personAt(x, y) {
+  raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
+  let best = null;
+  for (const f of figures.all.values()) {
+    if (!f.holder.visible || f.opacity < 0.5) continue;
+    const h = raycaster.intersectObject(f.mesh, false)[0];
+    if (h && (!best || h.distance < best.d) && paintedAt(f, h.uv)) best = { d: h.distance, id: f.id, at: h.point };
+  }
+  if (best) return best;
+  if (!sister.on) return null;
+  const at = sister.holder.position.clone().add(V(0, 0.1 * (current.S.unit ?? 1), 0)), s = toScreen(at);
+  return s && Math.hypot(s.x - x, s.y - y) < 36 ? { id: 'sister', at } : null;
+}
+// The things a tap can ask for: the beat now and the extras not yet tried.
+function tappable() {
+  if (game.busy || !game.act) return [];
+  return [beatNow(), ...(game.act.extras || []).filter((x) => !game.seen.has(x.id))].filter((b) => b && !b.auto);
+}
+const labelOf = (b) => (typeof b.label === 'function' ? b.label(D) : b.label);
+// What a tap asks for: the beat or extra of the person tapped, or whose spot,
+// marker or label is under the finger, or whose spot or label the tap landed
+// near in the scene. The closest of them, or null.
+function thingAt(x, y, hit, person) {
+  const u = current.S.unit ?? 1;
+  let best = null, score = 1;
+  const consider = (b, k) => { if (k < score) { score = k; best = b; } };
+  for (const b of tappable()) {
+    if (person && TAPS[person.id]?.includes(b.id)) consider(b, 0);
+    const at = V(...spotOf(b)), l = labelOf(b), label = l && V(...l);
+    for (const p of [at, V(at.x, at.y + 0.22 * u, at.z), label]) {
+      const s = p && toScreen(p);
+      if (s) consider(b, Math.hypot(s.x - x, s.y - y) / MATCH_PX);
+    }
+    if (!hit) continue;
+    if (Math.abs(hit.y - at.y) < ((b.dy ?? 0.15) + 0.15) * u) consider(b, Math.hypot(hit.x - at.x, hit.z - at.z) / ((b.radius ?? 0.35) * u));
+    if (label) consider(b, hit.distanceTo(label) / (0.3 * u));
+  }
+  return best;
+}
 function ripple(x, y) {
   const el = document.createElement('div');
   el.className = 'ripple';
@@ -872,19 +1463,45 @@ function ripple(x, y) {
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 700);
 }
+// The cat turns its head to what it is about to go to.
+let lookAt = null, tapSeq = 0, chirpAt = -9;
+function look(p, seconds) { lookAt = { p: p.clone(), until: gameTime + seconds }; }
 async function clickAt(x, y) {
   if (memory) return closeMemory();
   if (!game.started || (game.busy && !game.free) || body.mode !== 'ground') return;
-  const p = pickAt(x, y);
-  if (!p) return;
+  const hit = hitAt(x, y), person = personAt(x, y);
+  const thing = thingAt(x, y, hit?.point, person);
+  const c = toScreen(V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z));
+  if (!thing && c && Math.hypot(x - c.x, y - c.y) < 0.45 * catPixels()) return chirp(x, y);
+  const to = thing ? null : groundAt(x, y);
+  if (!thing && !to) return;
+  endPurr();
+  const seq = ++tapSeq;
+  look(person?.at ?? hit?.point ?? to ?? V(...spotOf(thing)), 0.25);
+  if (thing) {
+    // A ring closes on the thing or person, and the cat sees it before it goes.
+    if (!focusOn(thing)) ripple(x, y);
+    await wait(LOOK_LEAD);
+    if (seq === tapSeq) goToBeat(thing);
+    return;
+  }
   ripple(x, y);
-  const r = await body.walkTo(p, {});
+  const r = await body.walkTo(to, {});
   if (r === 'tooHigh' && gameTime - tooHighSaid > 6) {
     tooHighSaid = gameTime;
     caption(body.stage.tooHigh || '还跳不上去。', 3);
   }
 }
-// The glowing marker and the prompt both take the cat to the beat.
+// Tapped, the cat lifts its head to you with a small chirp.
+function chirp(x, y) {
+  ripple(x, y);
+  look(camera.position, 0.9);
+  if (gameTime - chirpAt < 1.2) return;
+  chirpAt = gameTime;
+  callT = Math.max(callT, 0.32);
+  audio.voice(body.stage.voice, { gain: 0.2, rate: 1.12, cut: 0.3, pan: panAt(body.pos) });
+}
+// The glowing marker, the prompt and a tap on the thing all take the cat to the beat.
 async function goToBeat(b) {
   if (!b || (game.busy && !game.free) || body.mode !== 'ground') return;
   if (near(b)) return runBeat(b);
@@ -893,7 +1510,255 @@ async function goToBeat(b) {
   if (r === 'arrived' && near(b) && !game.busy) runBeat(b);
   else if (r === 'tooHigh' && gameTime - tooHighSaid > 6) { tooHighSaid = gameTime; caption(body.stage.tooHigh || '还跳不上去。', 3); }
 }
-$('marker').addEventListener('click', () => goToBeat(beatNow()));
+
+// ---------------------------------------------------------------- marks
+// Small drawings over the painting that keep to a point in the scene: the
+// arcs of a meow, the waves of a purr, a ring closing on the thing tapped.
+// A pinned mark whose point is off the screen waits at its edge.
+const marks = [], EDGE = 14;
+function mark(kind, anchor, seconds, html, vars = {}, pin = false) {
+  const el = document.createElement('div');
+  el.className = 'mark ' + kind;
+  el.innerHTML = html;
+  for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
+  document.body.appendChild(el);
+  const m = { el, anchor, pin, until: gameTime + seconds };
+  marks.push(m);
+  placeMark(m);
+}
+function placeMark(m) {
+  const s = toScreen(typeof m.anchor === 'function' ? m.anchor() : m.anchor);
+  if (s && m.pin) { s.x = clamp(s.x, EDGE, innerWidth - EDGE); s.y = clamp(s.y, EDGE, innerHeight - EDGE); }
+  m.el.style.transform = s ? `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)` : 'translate(-999px, 0)';
+}
+function updateMarks() {
+  for (let i = marks.length - 1; i >= 0; i--) {
+    if (gameTime < marks[i].until) placeMark(marks[i]);
+    else { marks[i].el.remove(); marks.splice(i, 1); }
+  }
+}
+// One ring closing on the thing tapped: on its label, or on its spot when the
+// label lies under the chapter line or the sound switch. False if both do.
+function focusOn(b) {
+  const u = current.S.unit ?? 1, l = labelOf(b), at = spotOf(b);
+  const hud = ['hud', 'mute'].map((id) => $(id).getBoundingClientRect());
+  const clear = (p) => {
+    const s = toScreen(p);
+    return s && !hud.some((r) => s.x > r.left - 18 && s.x < r.right + 18 && s.y > r.top - 18 && s.y < r.bottom + 18);
+  };
+  const p = [l && V(...l), V(at[0], at[1] + 0.1 * u, at[2])].find((q) => q && clear(q));
+  if (p) mark('focus', p, 0.8, '<i></i>');
+  return Boolean(p);
+}
+// Sound arcs leaving a head along the way it faces on screen, leaning up. A
+// head off the screen (the sister, on a phone) sends them in from its edge;
+// in the storm the wind tears them off and drags them away.
+function callArcs(head, heading, size, wind = null) {
+  const a = toScreen(head);
+  if (!a) return;
+  const off = a.x < 0 || a.x > innerWidth;
+  let dx = a.x < 0 ? 1 : -1, dy = 0;
+  if (!off) {
+    const b = toScreen(head.clone().add(V(-Math.sin(heading), 0, -Math.cos(heading)).multiplyScalar(0.25 * body.S)));
+    dx = b ? b.x - a.x : 0;
+    dy = b ? b.y - a.y : -1;
+    const n = Math.hypot(dx, dy) || 1;
+    dx /= n;
+    dy /= n;
+  }
+  // Small arcs are lost at an edge or in the snow.
+  const least = off || wind !== null ? 0.85 : 0.55;
+  const vars = { '--a': `${Math.atan2(dy - 0.7, dx).toFixed(3)}rad`, '--s': clamp(size / 60, least, 1.5).toFixed(2) };
+  let html = '<div class="drift"><div class="arcs"><i></i><i></i><i></i></div></div>';
+  if (wind !== null) {
+    const w = (blizzard?.wind || V(-0.93, 0, 0.37)).clone().normalize(), c = toScreen(head.clone().addScaledVector(w, body.S));
+    const ex = c ? c.x - a.x : -1, ey = c ? c.y - a.y : 0, m = Math.hypot(ex, ey) || 1, reach = clamp(innerWidth * 0.32, 150, 420);
+    vars['--wx'] = `${((ex / m) * reach).toFixed(0)}px`;
+    vars['--wy'] = `${((ey / m) * reach * 0.3 - 16).toFixed(0)}px`;
+    html += '<b></b><b></b><b></b><b></b><b></b>';
+  }
+  mark(wind === null ? 'call' : 'call wind', head, wind === null ? 1.2 : 1.3, html, vars, off);
+}
+
+// ---------------------------------------------------------------- meow
+// The cat calls out (the round button, or Q) while it is the player's to
+// move, or riding home in the basket; the button rests, dimmed, while the
+// story plays. Who answers depends on the act (story.js CALLS); in the storm
+// the wind tears the meow away.
+let callAt = -9, answerAt = -9, callable = null;
+const canCall = () => Boolean(game.started && !memory && (!game.busy || game.free || (CALLS[game.act?.id]?.ride && body.mode === 'held')));
+function restButton() {
+  if (canCall() === callable) return;
+  callable = canCall();
+  $('meow').classList.toggle('rest', !callable);
+}
+function windAcross(at) {
+  const w = blizzard?.wind || V(-0.93, 0, 0.37), a = toScreen(at), b = toScreen(at.clone().addScaledVector(w, body.S));
+  return a && b ? clamp((b.x - a.x) / (Math.hypot(b.x - a.x, b.y - a.y) || 1), -1, 1) : -1;
+}
+function callOut() {
+  if (!canCall() || gameTime - callAt < 0.8) return;
+  callAt = gameTime;
+  const R = CALLS[game.act?.id] || {}, head = catHead();
+  const wind = R.wind && snowLayers.length ? windAcross(head) : null;
+  audio.voice(body.stage.voice, { pan: panAt(head), wind });
+  callT = 0.58;
+  callArcs(head, body.heading, catPixels(), wind);
+  const btn = $('meow');
+  btn.classList.remove('on');
+  void btn.offsetWidth;
+  btn.classList.add('on');
+  if (gameTime - answerAt < 3) return;
+  if (R.sister && sister.on && sister.cat) { answerAt = gameTime; sisterAnswers(); }
+  const f = R.figure && figures.get(R.figure);
+  if (f && f.opacity >= 0.99 && f.want === 1 && !f.path) { answerAt = gameTime; figureAnswers(f, R.word); }
+}
+// The sister turns to her brother and answers with a small meow.
+async function sisterAnswers() {
+  const at = sister.holder.position, back = sister.face ?? sister.heading;
+  const toCat = headingOf(body.pos.x - at.x, body.pos.z - at.z);
+  sister.face = toCat;
+  await wait(0.5);
+  const u = current.S.unit ?? 1, head = V(at.x - Math.sin(toCat) * 0.09 * u, at.y + 0.11 * u, at.z - Math.cos(toCat) * 0.09 * u);
+  audio.voice('kitten', { gain: 0.3, rate: 1.16, lp: 3800, pan: panAt(head) });
+  sister.callT = 0.58;
+  callArcs(head, toCat, catPixels() * 0.65);
+  look(head, 1.4);
+  await wait(2.6);
+  if (sister.face === toCat) sister.face = back;
+}
+// A standee looks up: she lifts a little, and a word.
+async function figureAnswers(f, word) {
+  await wait(0.45);
+  if (figures.get(f.id) !== f || f.opacity < 0.99 || f.want !== 1) return;
+  nods.push({ f, t: 0 });
+  if (word) speak(word, f.id, 1.8);
+  look(f.pos.clone().add(V(0, f.height * 0.8, 0)), 1.4);
+}
+// A nod: the figure lifts a little from its feet, quickly, back, and a smaller
+// second time. Standees are drawn every frame under their front layers, so a
+// table in front of her still covers her while she moves.
+const NOD = 0.62, NOD_RISE = 0.022, nods = [];
+function nodFigures(dt) {
+  for (let i = nods.length - 1; i >= 0; i--) {
+    const n = nods[i], f = n.f;
+    n.t += dt;
+    const k = n.t / NOD;
+    if (k >= 1 || figures.get(f.id) !== f) { nods.splice(i, 1); continue; }
+    f.mesh.scale.y *= 1 + NOD_RISE * Math.abs(Math.sin(2 * Math.PI * k)) * (k < 0.5 ? 1 : 0.35);
+  }
+}
+
+// ---------------------------------------------------------------- purr
+// Held on the cat, it settles into a loaf and purrs until let go.
+let purr = null, purrLevel = 0;
+// How far the purring cat settles, as the crouch of an animator that reads no loaf.
+const LOAF = 0.5;
+// A short wave, thick in the middle and thin at its ends, as an outline to fill.
+const PURR_WAVE = (() => {
+  const top = [], under = [];
+  for (let i = 0; i <= 24; i++) {
+    const x = i / 24, y = 20 + 6.5 * Math.sin(3 * Math.PI * x), t = 4 * Math.sin(Math.PI * x) ** 0.8;
+    top.push(`${(100 * x).toFixed(1)} ${(y - t).toFixed(1)}`);
+    under.unshift(`${(100 * x).toFixed(1)} ${(y + t).toFixed(1)}`);
+  }
+  return `<svg viewBox="0 0 100 40"><path d="M${top.join('L')}L${under.join('L')}Z"/></svg>`;
+})();
+function canPurr() { return game.started && !game.busy && !memory && body.mode === 'ground'; }
+function startPurr() {
+  if (!canPurr()) return false;
+  tapSeq++;
+  body.cancelGoal('purr');
+  purr = { t: 0, wave: 0.4, side: 1 };
+  audio.loop('purr', true, 0.5, 'held');
+  navigator.vibrate?.(10);
+  return true;
+}
+function endPurr() {
+  if (!purr) return;
+  purr = null;
+  audio.loop('purr', false, 0, 'held');
+}
+// The cat's own feelings for the animator: where it looks, the purr, the loaf.
+function feel(motion, dt, wish) {
+  if (purr && (wish || game.busy || memory || body.goal || body.mode !== 'ground')) endPurr();
+  if (purr) {
+    purr.t += dt;
+    motion.idle = { kind: 'loaf', t: purr.t };
+    // Waves rise off its back, now this side, now that.
+    if (purr.t > purr.wave) {
+      purr.wave = purr.t + 0.55;
+      purr.side = -purr.side;
+      const w = clamp(catPixels() * 0.6, 20, 44);
+      mark('purr', V(body.pos.x, body.pos.y + body.CAT_H * 0.72, body.pos.z), 1.7, PURR_WAVE, { '--w': `${Math.round(w)}px`, '--x': `${Math.round(purr.side * w * 0.25)}px` });
+    }
+  }
+  purrLevel = damp(purrLevel, purr ? 1 : 0, purr ? 1.8 : 4, dt);
+  if (purrLevel > 0.005) {
+    motion.purr = purrLevel;
+    motion.rest = Math.max(motion.rest ?? 0, LOAF * purrLevel);
+  }
+  if (lookAt && gameTime < lookAt.until) motion.look = lookAt.p;
+}
+
+// ---------------------------------------------------------------- paws
+// A step sounds as a paw comes down, watched on the skeleton so it keeps time
+// with whatever gait the animator draws; a landing thumps. What it sounds
+// like comes from where the cat is (story.js SURFACES). The front paws carry
+// the step; a hind one, landing in the print a front one left, is a soft
+// second beat on a hard floor and silent on a soft one, which also swallows
+// some front steps. A creep is near silent, and no step falls quite on the
+// beat.
+const FRONT_GAP = 0.12, MERGE = 0.05, HIND = 0.35, JITTER = 0.024, SOFT = new Set(['soft', 'rug', 'cloth']);
+const paws = [['tripo1_Left_Limb_2', false], ['tripo0_Left_Limb_1', true], ['bone_27', false], ['tripo0_Right_Limb_2', true]]
+  .map(([name, front]) => ({ bone: cat.root.getObjectByName(name), front, lo: 0, up: false })).filter((p) => p.bone);
+const pawAt = V();
+let pawMode = 'ground', pawHop = false, stepAt = 0, frontAt = 0;
+function surfaceAt(p) {
+  const R = SURFACES[current.id];
+  if (!R) return 'wood';
+  const r = (R.regions || []).find(({ min, max }) => p.x >= min[0] && p.x <= max[0] && p.y >= min[1] && p.y <= max[1] && p.z >= min[2] && p.z <= max[2]);
+  return r ? r.kind : R.ground;
+}
+function listenPaws(dt) {
+  const was = pawMode, hopped = pawHop, size = body.k;
+  pawMode = body.mode;
+  pawHop = Boolean(body.hop);
+  if (pawMode === 'held') return;
+  const where = { size, pan: panAt(body.pos) };
+  if (was !== 'ground' && was !== 'held' && pawMode === 'ground') audio.land(surfaceAt(body.pos), { ...where, weight: was === 'fall' ? 1.3 : 1 });
+  if (was === 'ground' && pawMode === 'jump') audio.step(surfaceAt(body.pos), { ...where, weight: 0.6 });
+  if (hopped && !pawHop) audio.step(surfaceAt(body.pos), { ...where, weight: 1.2 });
+  const walking = pawMode === 'ground' && !pawHop && body.speed > 0.04 * body.S * body.k;
+  const pace = body.speed / body.walkSpeed, n = 1 / (body.S * body.k);
+  const weight = THREE.MathUtils.smoothstep(pace, 0.15, 0.9) * (1 + 0.25 * clamp(pace - 1, 0, 1));
+  for (const p of paws) {
+    p.bone.getWorldPosition(pawAt);
+    catHolder.worldToLocal(pawAt);
+    const h = pawAt.y * n;
+    p.lo = Math.min(h, p.lo + dt * 0.03);
+    if (!walking) { p.up = false; continue; }
+    if (!p.up && h - p.lo > 0.006) p.up = true;
+    else if (p.up && h - p.lo < 0.0018) {
+      p.up = false;
+      if (gameTime - stepAt < MERGE || (p.front && gameTime - frontAt < FRONT_GAP)) continue;
+      catHolder.localToWorld(pawAt);
+      const ground = surfaceAt(pawAt);
+      stepAt = gameTime;
+      if (p.front) frontAt = gameTime;
+      if (weight < 0.05 || (SOFT.has(ground) && (!p.front || Math.random() < 0.2))) continue;
+      audio.step(ground, { ...where, weight: weight * (p.front ? 1 : HIND), delay: Math.random() * JITTER });
+    }
+  }
+}
+
+$('marker').addEventListener('click', () => {
+  const b = beatNow();
+  if (b && !game.busy) look(V(...(labelOf(b) || spotOf(b))), 0.25);
+  goToBeat(b);
+});
+// The press is a user gesture: it also wakes the audio if the phone suspended it.
+$('meow').addEventListener('pointerdown', (e) => { e.preventDefault(); audio.unlock(); callOut(); });
 $('prompt').addEventListener('click', () => interact());
 $('mute').addEventListener('click', () => ($('mute').textContent = audio.toggle() ? '声音 开' : '声音 关'));
 
@@ -949,6 +1814,81 @@ function placePrompt() {
   el.classList.add('show');
 }
 
+// ---------------------------------------------------------------- the cat's own life
+// Between the story's beats the cat lives a little: idles when left alone,
+// looks once at each person who comes into view, glances at the people it
+// passes, looks toward the next beat when that lies out of view. All of it
+// reaches the animator as motion hints.
+const idler = new Idler(), gaze = new Gaze();
+let purring = false, content = 0, motionNow = null, turnToSee = null;
+// Input or a walk ends an idle at once; a cat sitting or lying gets up first.
+function getUp() {
+  if (idler.left) body.rise(idler.left.seat, idler.left.t);
+  idler.left = null;
+}
+function rouse() {
+  idler.poke();
+  getUp();
+}
+// Who the cat may look at: Wu's and Lin's heads, Lin's hand, the sister;
+// whether each is in view, and how near the next beat it is (the one the
+// story is about comes first). Reused every frame.
+const LOOKABLE = new Set(['wu', 'lin', 'hand']), people = [], lookPool = [], seenAt = V(), hintAt = V();
+function lookable(id, key, x, y, z, spot) {
+  const p = (lookPool[people.length] ??= { at: V() });
+  p.id = id;
+  p.key = key;
+  p.at.set(x, y, z);
+  seenAt.copy(p.at).project(camera);
+  p.seen = seenAt.z < 1 && Math.abs(seenAt.x) < 0.95 && Math.abs(seenAt.y) < 0.95;
+  p.rank = spot ? Math.hypot(x - spot[0], z - spot[2]) : Math.hypot(x - body.pos.x, z - body.pos.z);
+  people.push(p);
+}
+function lookables() {
+  const b = game.busy ? null : beatNow(), spot = b ? spotOf(b) : null;
+  people.length = 0;
+  for (const f of figures.all.values()) {
+    if (f.opacity < 0.5 || !LOOKABLE.has(f.id)) continue;
+    lookable(f.id, f, f.pos.x, f.pos.y + f.height * (f.id === 'hand' ? 0.5 : 0.9), f.pos.z, spot);
+  }
+  const s = sister.holder.position;
+  if (sister.on) lookable('sister', sister, s.x, s.y + 0.12 * body.S, s.z, spot);
+  return people;
+}
+// The next beat's spot while it lies out of view (its marker an arrow at the edge).
+function hintSpot() {
+  const b = game.busy ? null : beatNow();
+  if (!b) return null;
+  hintAt.set(...spotOf(b));
+  seenAt.copy(hintAt).project(camera);
+  return seenAt.z > 1 || Math.abs(seenAt.x) > 0.9 || Math.abs(seenAt.y) > 0.85 ? hintAt : null;
+}
+function behave(motion, dt, wish) {
+  const u = body.S;
+  motion.age = body.age;
+  const ground = body.mode === 'ground' && !held;
+  const still = ground && !body.goal && !body.prep && !body.hop && !body.land && body.rising <= 0 && !wish && body.speed < 0.05 * u;
+  // The story leaves the cat to itself: no beat running (or a free one), no memory, no scripted pose.
+  const open = (!game.busy || game.free) && !memory && !pose && ground;
+  const soft = body.pos.y - (current.S.floorY ?? 0) > 0.25 * u;
+  // Out in a gust it is being blown back, not sitting about.
+  const blown = Boolean(blizzard?.gust?.blowing) && !blizzard.sheltered();
+  motion.idle = idler.update(dt, { free: open && still && !blown, age: body.age, soft, cold: body.urgent || catSnow.value > 0.3 });
+  getUp();
+  const look = gaze.update(dt, { open, pos: body.pos, heading: body.heading, walking: body.speed > 0.15 * body.walkSpeed, still, idle: motion.idle?.kind ?? null, quiet: idler.quiet, people: lookables(), hint: hintSpot(), S: u });
+  if (gaze.greeted) idler.greet();
+  motion.look ??= look;
+  // Someone came, or the way on lies, behind it: a cat standing about turns
+  // partway round, unhurried, its eyes first.
+  turnToSee = null;
+  if (look && (gaze.who === 'hint' || gaze.greeting) && still && !motion.idle) {
+    const off = angleTo(body.heading, headingOf(look.x - body.pos.x, look.z - body.pos.z));
+    if (Math.abs(off) > 1.6) turnToSee = body.heading + off - Math.sign(off) * 1.0;
+  }
+  content = damp(content, purring ? 1 : motion.idle?.kind === 'loaf' ? 0.5 : 0, 1.5, dt);
+  motion.purr = content;
+}
+
 const clock = new THREE.Clock();
 function update(dt) {
   tickTime(dt);
@@ -976,10 +1916,12 @@ function update(dt) {
     motion.rest = 1;
     motion.curl = 1;
   } else {
-    motion = body.update(dt, gameTime, wish);
+    body.urgent = Boolean(blizzard?.active);
+    motion = body.update(dt, gameTime, wish, body.goal ? null : faceTo ?? turnToSee, faceTo === null);
   }
   poseHints(motion, dt);
-  if (faceTo !== null && body.mode === 'ground' && !body.goal) body.heading += angleTo(body.heading, faceTo) * Math.min(1, dt * 5);
+  behave(motion, dt, wish);
+  motionNow = motion;
 
   catHolder.position.set(body.pos.x, body.pos.y + (motion.hopLift || 0), body.pos.z);
   catHolder.rotation.y = body.heading;
@@ -995,27 +1937,51 @@ function update(dt) {
   }
   motion.call = clamp(callT, 0, 0.58);
   callT = Math.max(0, callT - dt);
+  feel(motion, dt, wish);
+  if (posetest) previewMotion(posetest, gameTime, cat.root, motion);
   cat.animate(dt, gameTime, motion);
+  listenPaws(dt);
 
   const u = body.S;
   const g = body.mode === 'held' ? null : body.world.landing(body.pos.x, body.pos.y + 0.08 * u, body.pos.z, 2 * u, 0.05 * u);
+  cat.root.userData.look.ground = g ? g.y : null;
   if (g) {
     const lift = clamp((catHolder.position.y - g.y) / (0.5 * u), 0, 1);
     shadow.position.set(body.pos.x, g.y + 0.012 * u, body.pos.z);
     shadow.quaternion.setFromUnitVectors(V(0, 0, 1), g.normal);
-    shadow.rotateZ(-body.heading);
+    shadow.rotateZ(body.heading);
     const k = body.k * u;
-    shadow.scale.set(0.2 * k * (1 - 0.3 * lift), 0.36 * k * (1 - 0.3 * lift), 1);
-    shadow.material.opacity = 0.42 * (1 - 0.7 * lift) * (gradeNow?.shadow ?? 1);
+    // Seen from low, the decal is a sliver: it is drawn longer toward the
+    // painter, up to twice, so it still reads as the cat resting on the floor.
+    const to = V().subVectors(camera.position, shadow.position).normalize();
+    const graze = clamp(0.5 / Math.max(0.05, Math.abs(to.dot(g.normal))), 1, 2);
+    to.addScaledVector(g.normal, -to.dot(g.normal)).normalize();
+    const across = Math.abs(to.dot(V(1, 0, 0).applyQuaternion(shadow.quaternion)));
+    const shrink = 1 - 0.3 * lift;
+    shadow.scale.set(0.3 * k * shrink * THREE.MathUtils.lerp(1, graze, across), 0.46 * k * shrink * THREE.MathUtils.lerp(1, graze, 1 - across), 1);
+    shadow.material.opacity = 0.9 * (1 - 0.7 * lift) * (gradeNow?.shadow ?? 1);
     shadow.visible = true;
-  } else shadow.visible = false;
+    // The lantern's pool, a little toward the painter, level: tilted with a
+    // bump under the paws it would cut into the floor along a straight line.
+    const L = gradeNow?.lantern;
+    lanternPool = damp(lanternPool, L?.[2] ?? 0, 2, dt);
+    if (L) pool.material.color.set(L[0]);
+    pool.position.copy(shadow.position).addScaledVector(to, 0.12 * k);
+    pool.quaternion.setFromUnitVectors(V(0, 0, 1), V(0, 1, 0));
+    pool.scale.set(1.3 * k, 1.3 * k, 1);
+    pool.material.opacity = lanternPool * (1 - 0.5 * lift);
+    pool.visible = lanternPool > 0.005;
+  } else shadow.visible = pool.visible = false;
 
   updateSister(dt);
   figures.update(dt, gameTime, camera);
+  nodFigures(dt);
   updateCamera(dt);
   updateGlows(dt, gameTime);
   updateWeather(dt);
   updateBubbles();
+  updateMarks();
+  restButton();
   placeMarker();
   placeSparks();
   placePrompt();
@@ -1049,39 +2015,43 @@ function backdropHeight(spread) {
   const most = Math.min(4096, Math.floor(renderer.capabilities.maxTextureSize / 16 * 9));
   return Math.min(most, Math.ceil((SUPERSAMPLE * buf.y * spread) / zoomed));
 }
-// Figures standing still are painted into the cached picture with the
-// splats, so a lamp or a plant in front of one covers it exactly as live. A
-// figure that moves, fades or draws itself anew each frame stays out of it.
+// Standees in place, shown or not, each get a front layer from the cached
+// picture, so a lamp or a plant in front of one covers it exactly as live
+// while it breathes, leans and fades in or out. None is painted into the
+// picture itself, so one coming, going or fading never recaptures it. A
+// figure that travels or draws itself anew each frame is drawn over the
+// picture without one.
 function stillFigures() {
   const out = [];
-  for (const f of figures.all.values()) if (f.holder.visible && !f.path && !f.spec.paint && !f.spec.soft && f.opacity === f.want && f.opacity >= 0.995) out.push(f);
+  for (const f of figures.all.values()) if (!f.path && !f.spec.paint && !f.spec.soft) out.push(f);
   return out;
 }
-function figuresKey(still) {
-  if (!still.length) return '';
-  return still.map((f) => `${f.id} ${f.pos.toArray().map((v) => v.toFixed(3))} ${f.flip} ${f.height}`).join('|') + ' ' + figures.tint.getHexString();
+// Where a standee stands and which way it faces: its layer is captured again
+// only when this changes.
+function figureKey(f) {
+  return `${f.pos.toArray().map((v) => v.toFixed(3))} ${f.mesh.rotation.y.toFixed(3)} ${f.flip} ${f.height}`;
+}
+function wantLayers() {
+  backdrop.want(stillFigures(), figureKey, (f) => figures.card(f));
 }
 function draw() {
   spark.maxPixelRadius = splatCap();
   const moving = cam.from && cam.t < 1;
   if (knob('live') || forceLive || !current || !cam.base || moving) {
     if (current) current.splat.visible = !knob('nosplat');
+    figures.frame(false);
     renderer.render(scene, camera);
     return;
   }
   // After a new set-up: a few live frames while the splat sort for this
-  // camera position settles, then the painting is captured a tile per frame
-  // (still showing live frames) until the texture is complete.
-  const still = stillFigures(), key = figuresKey(still);
-  if (backdrop.shot !== cam.base || backdrop.key !== key) {
-    // Only the figures changed: the splat sort is already settled.
-    const settled = backdrop.shot === cam.base;
+  // camera position settles, then the painting and the standees' layers are
+  // captured a tile per frame (still showing live frames) until all are in.
+  if (backdrop.shot !== cam.base) {
     backdrop.invalidate();
     backdrop.shot = cam.base;
-    backdrop.key = key;
-    backdrop.baked = still;
-    backdrop.warm = settled ? 1 : params.has('warm') ? Number(params.get('warm')) : 16;
+    backdrop.warm = params.has('warm') ? Number(params.get('warm')) : 16;
   }
+  wantLayers();
   if (!backdrop.ready) {
     current.splat.visible = true;
     if (backdrop.warm > 0) backdrop.warm--;
@@ -1089,9 +2059,13 @@ function draw() {
       if (!backdrop.tiles) {
         const spread = frameSpread(), h = backdropHeight(spread);
         backdrop.begin(h, spread, (SPLAT_CAP * (h / spread) * fullZoom()) / renderer.getDrawingBufferSize(new THREE.Vector2()).y);
+        wantLayers();
       }
-      backdrop.step(scene, new Set([spark, current.splat, ...backdrop.baked.map((f) => f.holder)]), camera);
+      backdrop.step(scene, [spark, current.splat], camera);
+      // A front layer's tiles are small patches: two of them a frame.
+      if (backdrop.tiles[0]?.layer) backdrop.step(scene, [spark, current.splat], camera);
     }
+    figures.frame(false);
     renderer.render(scene, camera);
     return;
   }
@@ -1099,18 +2073,20 @@ function draw() {
   // zoomed in) is drawn live instead, never softer.
   if (backdrop.texels(camera) < MIN_TEXELS) {
     current.splat.visible = true;
+    figures.frame(false);
     renderer.render(scene, camera);
     return;
   }
+  // A standee new to the set-up gets its layer a tile a frame, under the
+  // cached frame; until then it is drawn over the painting.
+  if (backdrop.tiles.length) backdrop.step(scene, [spark, current.splat], camera);
   drawCached();
 }
-// The cached painting, then everything else. Figures baked into the painting
-// still write depth, so the cat goes behind them, but draw no colour.
+// The cached painting, then everything else, the standees with their front layers.
 function drawCached() {
   current.splat.visible = false;
-  for (const f of backdrop.baked) { f.mat.colorWrite = false; if (f.shadow) f.shadow.visible = false; }
+  figures.frame(true);
   backdrop.render(scene, camera, [spark], biasKnob);
-  for (const f of backdrop.baked) { f.mat.colorWrite = true; if (f.shadow) f.shadow.visible = true; }
 }
 window.__renderOnce = draw;
 renderer.setAnimationLoop((now) => {
@@ -1119,9 +2095,17 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(clock.getDelta(), 1 / 20);
   // Held upright, a phone shows the turn-me-sideways card and the game waits.
   if (phone && innerHeight > innerWidth) return;
+  living?.update(dt, camera, blizzard?.active ? blizzard.windStrength : 0, catHolder, figures);
   const t0 = performance.now();
   if (game.started) for (let i = 0; i < (testMode ? window.__speed ?? 1 : 1); i++) update(dt);
-  draw();
+  updateFade(now, dt);
+  // The cats' light and their samples of the cached painting, for this frame's view.
+  // Under an open memory page nothing of the scene shows.
+  if (!memory?.covered) {
+    paintLight(dt, { backdrop, camera, sun, hemi, grade: gradeNow }, [cat.root.userData.look, sister.on && sister.cat?.root.userData.look]);
+    draw();
+    veil.draw();
+  }
   window.__frames = (window.__frames || 0) + 1;
   frameMs += (performance.now() - t0 - frameMs) * 0.05;
   if (fpsEl) {
@@ -1142,11 +2126,22 @@ function chapters() {
   $('chapters').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => begin(Number(b.dataset.i))));
 }
 async function begin(index) {
-  $('title').classList.remove('show');
-  $('ending').classList.remove('show');
+  const unlocked = audio.unlock();
+  // The title (or the ending) sinks into the dusk the first card stands on.
+  const sheet = [$('title'), $('ending')].find((el) => el.classList.contains('show'));
+  if (sheet) {
+    if (sheet.classList.contains('away')) return;
+    sheet.classList.add('away');
+    await pause(0.8);
+    shut(1);
+    // The sheet goes on the veil's dusk; its own dusk stays over it until then.
+    sheet.classList.remove('show');
+    setTimeout(() => sheet.classList.remove('away'), 800);
+  }
   game.started = true;
+  $('meow').classList.add('show');
   clock.getDelta();
-  await audio.unlock();
+  await unlocked;
   playAct(index);
 }
 $('start').addEventListener('click', () => begin(0));
@@ -1161,6 +2156,7 @@ $('title').classList.add('show');
 
 if (testMode) {
   game.started = true;
+  $('meow').classList.add('show');
   $('title').classList.remove('show');
   playAct(first);
 }
@@ -1170,6 +2166,15 @@ window.__game = {
   get current() { return current; },
   pickAt,
   goToBeat,
+  clickAt,
+  callOut,
+  surfaceAt,
+  get purring() { return Boolean(purr); },
+  get look() { return lookAt && gameTime < lookAt.until ? lookAt.p : null; },
+  get purrLevel() { return purrLevel; },
+  nods,
+  sister,
+  audio,
   // Offline: map where a cat of this age can stand and jump in the current scene.
   buildNav(stageName) {
     const keep = body.stage;
@@ -1185,12 +2190,14 @@ window.__game = {
   near,
   interact,
   closeMemory,
+  veil,
   keys,
   get memory() { return memory; },
   get blizzard() { return blizzard; },
   cam,
   phone,
   backdrop,
+  living,
   renderer,
   get frameMs() { return frameMs; },
   // WebGL cost alone: render and wait for the GPU, n times.
@@ -1280,6 +2287,8 @@ window.__game = {
   },
   info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, buffer: [canvas.width, canvas.height] }),
   catSnow,
-  get busy() { return game.busy; }
+  get busy() { return game.busy; },
+  // The motion hints the animator got this frame.
+  get motion() { return motionNow; }
 };
 window.__ready = true;
