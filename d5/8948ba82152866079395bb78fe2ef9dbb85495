@@ -1,0 +1,25 @@
+stage3d/game.js
+  s_ffec89ee30eca3::t_324430f329748b 1119-1126
+stage3d/spritecat.js
+  s_ffec89ee30eca3::t_4071ab2c937647 37
+stage3d/sprites/atlas/cat.json
+  s_ffec89ee30eca3::t_0bf7b4ca20a5ee 1
+stage3d/story.js
+  s_ffec89ee30eca3::t_deb428248d37f0 229,233-241,243-248,254-256,936-941,946-948
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "d58948ba82152866079395bb78fe2ef9dbb85495",
+  "prompts": {},
+  "sessions": {
+    "s_ffec89ee30eca3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "673309b7-3f0b-4821-8c25-969319e586ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
