@@ -1116,6 +1116,14 @@ const D = {
   hide: (id, seconds) => figures.hide(id, seconds),
   travel: (id, points, speed, opts) => figures.travel(id, points, speed, opts),
   pose(kind) { pose = kind ? { kind, t: 0 } : null; },
+  // A thing that takes up floor (a bowl, the tray) lets the cat right up to it
+  // while it uses it, and takes its floor back after.
+  unblock(id, off) {
+    const f = figures.get(id);
+    if (!f) return;
+    if (f.heldBlock === undefined) f.heldBlock = f.block;
+    f.block = off ? null : f.heldBlock;
+  },
   face(target) {
     if (target == null) faceTo = null;
     else if (typeof target === 'number') faceTo = target;

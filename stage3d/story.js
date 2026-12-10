@@ -226,19 +226,34 @@ SCENES.house = {
 // the paws (cat standing heights of 0.252 m, measured on the drawings).
 const ACROSS = Math.atan2(-0.8, 0.6);
 // The tray is just inside the bedroom, off the way in, seen through the door.
+// (TRAY_AT is where the cat stands beside the tray: the clip walks it in and out again.)
 const BOWL_AT = HD(3.4, 0.55), WATER_AT = HD(4.0, 0.55), TRAY_AT = HD(8.9, -0.55);
 const ahead = ([x, y, z], k) => [x + 0.8 * k, y, z - 0.6 * k];
 const SOFA = { cols: 6, rows: 4, n: 24, fps: 8 };
-// The standing prop goes while the drawing with its own plays, and comes back.
-const useProp = (prop, at, kind, seconds) => async (d) => {
-  await d.walk(at, { radius: 0.02 });
+// Using a bowl or the tray (the tap takes the cat to the spot behind it). The things take up floor (block), so the cat
+// walks round them, never through: it comes to a spot just behind, turns to
+// face across the view, and only then goes the last steps straight up to
+// the bowl, or hops over the tray's rim into it. The standing prop goes while
+// the drawing with its own plays, and comes back; the cat steps (or hops)
+// back out before the thing takes its floor again.
+const useProp = (prop, at, kind, seconds, { hop = false, back = 0.2 } = {}) => async (d) => {
+  const from = ahead(at, -back);
+  await d.walk(from, { radius: 0.03 });
   d.face(ACROSS);
-  await d.wait(0.4);
+  await d.wait(0.35);
+  d.unblock(prop, true);
+  if (hop) await d.leap(at);
+  else await d.walk(at, { radius: 0.02 });
+  d.face(ACROSS);
+  await d.wait(0.2);
   d.hide(prop, 0);
   d.pose(kind);
   await d.wait(seconds);
   d.pose(null);
   d.show(prop, 0);
+  if (hop) await d.leap(from);
+  else await d.walk(from, { radius: 0.03 });
+  d.unblock(prop, false);
 };
 
 // The road home, measured on the painting: the near road on the collision
@@ -918,16 +933,19 @@ export const ACTS = [
     figures: [
       { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5168, 0.967], shadow: 0.45 },
       { id: 'lin', src: 'people/lin-sofa.webp', frames: SOFA, at: HD(4.6, 0.05), height: 0.78, anchor: [0.5321, 0.9662], shadow: 0.5, block: { r: 0.22, h: 0.8 } },
-      { id: 'bowl', src: 'people/prop-bowl.webp', at: ahead(BOWL_AT, 0.058), height: 0.074, anchor: [0.5, 0.97], shadow: 0.14 },
-      { id: 'water', src: 'people/prop-water.webp', at: ahead(WATER_AT, 0.027), height: 0.074, anchor: [0.5, 0.97], shadow: 0.14 },
-      { id: 'tray', src: 'people/prop-tray.webp', at: TRAY_AT, height: 0.149, anchor: [0.5, 0.97], shadow: 0.42 }
+      // The bowl as the eating clip draws it (its first frame), where that clip puts it.
+      { id: 'bowl', src: 'people/prop-bowl-v.webp', at: ahead(BOWL_AT, 0.216), height: 0.0913, anchor: [0.5, 0.995], shadow: 0.18, block: { r: 0.085, h: 0.1 } },
+      // The water bowl as the drinking clip draws it (its first frame), where that clip puts it.
+      { id: 'water', src: 'people/prop-water-v.webp', at: ahead(WATER_AT, 0.1858), height: 0.0955, anchor: [0.5, 0.995], shadow: 0.18, block: { r: 0.093, h: 0.1 } },
+      // The tray as the litter clip draws it (its first frame), where that clip puts it.
+      { id: 'tray', src: 'people/prop-tray-v.webp', at: ahead(TRAY_AT, 0.2434), height: 0.1304, anchor: [0.5, 0.995], shadow: 0.42, block: { r: 0.192, h: 0.15 } }
     ],
     enter(d) { d.hint('点猫碗、水碗、猫砂盆、沙发，或者走进卧室'); },
     beats: [],
     extras: [
-      { id: 'h-bowl', again: true, hint: '猫碗里有猫粮', verb: '吃饭', at: BOWL_AT, radius: 0.4, run: useProp('bowl', BOWL_AT, 'eat', 5) },
-      { id: 'h-water', again: true, hint: '水碗里有水', verb: '喝水', at: WATER_AT, radius: 0.4, run: useProp('water', WATER_AT, 'drink', 4) },
-      { id: 'h-tray', again: true, hint: '猫砂盆', verb: '刨猫砂', at: TRAY_AT, radius: 0.4, run: useProp('tray', TRAY_AT, 'dig', 4.4) },
+      { id: 'h-bowl', again: true, hint: '猫碗里有猫粮', verb: '吃饭', at: ahead(BOWL_AT, -0.2), radius: 0.35, run: useProp('bowl', BOWL_AT, 'eat', 5.2) },
+      { id: 'h-water', again: true, hint: '水碗里有水', verb: '喝水', at: ahead(WATER_AT, -0.2), radius: 0.35, run: useProp('water', WATER_AT, 'drink', 5.2) },
+      { id: 'h-tray', again: true, hint: '猫砂盆', verb: '刨猫砂', at: ahead(TRAY_AT, -0.2), radius: 0.35, run: useProp('tray', TRAY_AT, 'dig', 7.1) },
       {
         id: 'h-sofa', again: true, hint: '他坐在沙发上', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25,
         async run(d) {

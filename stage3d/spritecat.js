@@ -34,7 +34,7 @@ const SETS = {
 // are MAGI-2 videos of the same drawings (tools/video_to_anim.py). A pose found here is drawn
 // from the atlas; anything else still from the strips above.
 const ATLAS = {
-  side: { walk: 'walk12', run: 'run12', idle: 'idle8', sit: 'sitidle8', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eat8', drink: 'drink8', dig: 'dig16', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12' },
+  side: { walk: 'walk12', run: 'run12', idle: 'idle8', sit: 'sitidle8', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12' },
   front: { walk: 'walkfront12', run: 'walkfront12' },
   back: { walk: 'walkback12', run: 'walkback12' }
 };
