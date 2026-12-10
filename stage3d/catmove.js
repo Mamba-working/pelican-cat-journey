@@ -373,6 +373,9 @@ export class CatBody {
     const blocked = (x, y, z) => this.blocked(x, z, y);
     const plan = this.nav.plan(this.pos, G.p, { S, maxUp: this.MAX_UP + 0.02 * S, reach: this.REACH + 0.02 * S }, blocked, G.avoid);
     if (!plan) return;
+    // Sent somewhere closed to it (nav.js), the cat stops at the open spot
+    // the route ends on instead of edging on into the closed one.
+    if (this.nav.closed && plan.reached) G.p.copy(plan.goal);
     if (!plan.reached) {
       const grown = this.nav.plan(this.pos, G.p, { S, maxUp: 1.05 * S, reach: 0.9 * S }, blocked);
       G.tooHigh = Boolean(grown?.reached);

@@ -187,10 +187,10 @@ function loadScene(id) {
     const splat = new SplatMesh({ url: knob('lite') ? S.splat.replace(/\.spz$/, '-lite.spz') : S.splat });
     splat.visible = false;
     scene.add(splat);
-    const navData = fetch(`assets/nav/${id}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [solid, nav] = await Promise.all([World.loadGeometry(S.collider), navData, splat.initialized]);
+    const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [solid, nav, stage] = await Promise.all([World.loadGeometry(S.collider), json(`assets/nav/${id}.json`), cat.sprite ? json(`stage/${id}.json`) : null, splat.initialized]);
     const boundary = boundaryGeometry(S.polygon, S.floorY, S.wallHeight);
-    loaded[id] = { id, S, splat, world: World.from([solid, boundary]), pick: World.from([solid]), nav: nav ? new Nav(nav) : null };
+    loaded[id] = { id, S, splat, world: World.from([solid, boundary]), pick: World.from([solid]), nav: nav ? new Nav(nav) : null, stage };
     return loaded[id];
   })();
   return loading[id];
@@ -300,7 +300,91 @@ function shotPose(shot) {
   }
   return { position: V(...shot.position), q, fov: shot.fov ?? 42.6 };
 }
+// Where the drawn cat may go in a shot. A flat drawing cannot pass between
+// furniture: a leg or a rail standing at the cat's own depth cuts it in two,
+// and the collision shapes that hide it only roughly follow the painting, so
+// near furniture the cut falls where nothing is painted. Games that put drawn
+// characters in 3D rooms keep them clear of such places and in sight; so
+// does this. Seen from the shot's camera, over a grid of points on the
+// drawing, a spot is closed to the cat (1) when furniture stands in the
+// drawing or less than `near` (m) in front of it, too close to read as in
+// front; or when something thin crosses the drawing, covering points between
+// uncovered ones along a row or a column (a leg, a rail). It is closed (2)
+// when more than `hidden` of the cat would be out of sight. Large furniture
+// well in front may still hide a side or the paws. A jump is closed when any
+// of this happens along its arc. The drawing tested is the walk, side on: its
+// widest standing pose.
+const STAGE = { half: 0.6, tall: 0.75, near: 0.5, hidden: 0.4, lift: 0.12, cols: [-0.85, -0.55, -0.27, 0, 0.27, 0.55, 0.85], rows: [0.3, 0.6, 0.9], arc: [0.3, 0.5, 0.7] };
+const stageCache = new Map();
+let shotName = null;
+// Whether a covered point lies between uncovered ones in a line of n points.
+function crossed(covered, n) {
+  let first = -1, last = -1;
+  for (let i = 0; i < n; i++) if (!covered(i)) { if (first < 0) first = i; last = i; }
+  for (let i = first + 1; i < last; i++) if (covered(i)) return true;
+  return false;
+}
+function stageCodes({ nav, pick, S }, shot, k) {
+  const unit = S.unit ?? 1, C = V(...shot.position), s = 0.36 * unit * k;
+  const half = STAGE.half * s, tall = STAGE.tall * s, near = STAGE.near * unit;
+  const nc = STAGE.cols.length, nr = STAGE.rows.length, grid = new Uint8Array(nc * nr);
+  const P = V(), Q = V(), D = V(), right = V(), A = V(), B = V();
+  const test = (P) => {
+    right.set(C.z - P.z, 0, P.x - C.x).normalize();
+    let hid = 0;
+    for (let r = 0; r < nr; r++) {
+      for (let c = 0; c < nc; c++) {
+        Q.copy(P).addScaledVector(right, STAGE.cols[c] * half);
+        Q.y += STAGE.rows[r] * tall;
+        const far = D.subVectors(Q, C).length();
+        const hit = pick.cast(C, D, far);
+        if (hit && hit.distance > far - near) return 1;
+        hid += grid[r * nc + c] = hit ? 1 : 0;
+      }
+    }
+    for (let r = 0; r < nr; r++) if (crossed((c) => grid[r * nc + c], nc)) return 1;
+    for (let c = 0; c < nc; c++) if (crossed((r) => grid[r * nc + c], nr)) return 1;
+    return hid > STAGE.hidden * nc * nr ? 2 : 0;
+  };
+  const spots = new Uint8Array(nav.nodes.length);
+  for (let id = 0; id < spots.length; id++) spots[id] = test(nav.at(id, P));
+  const jumps = new Uint8Array(nav.jumps.length);
+  nav.jumps.forEach(([a, b], j) => {
+    if (spots[a] || spots[b]) return;
+    nav.at(a, A);
+    nav.at(b, B);
+    for (const t of STAGE.arc) {
+      P.lerpVectors(A, B, t);
+      P.y += STAGE.lift * unit * 4 * t * (1 - t);
+      if ((jumps[j] = test(P))) break;
+    }
+  });
+  return { spots, jumps };
+}
+// The places are worked out ahead (stage/<scene>.json, from bake-stage.cjs)
+// as bits per shot and size; a shot or size missing there is worked out here.
+const unbits = (b64, n) => {
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) out[i] = (bytes[i >> 3] >> (i & 7)) & 1;
+  return out;
+};
+function closeStage() {
+  const nav = current?.nav;
+  if (!nav || !shotName) return;
+  // The size it is growing to: while it grows, it keeps to the larger cat's places.
+  const k = body.stage.size, key = `${current.id}:${shotName}:${k}`;
+  if (nav.closedKey === key) return;
+  if (!stageCache.has(key)) {
+    const baked = current.stage?.[`${shotName}:${k}`];
+    stageCache.set(key, baked
+      ? { spots: unbits(baked.spots, nav.nodes.length), jumps: unbits(baked.jumps, nav.jumps.length) }
+      : stageCodes(current, current.S.shots[shotName], k));
+  }
+  ({ spots: nav.closed, jumps: nav.closedJumps } = stageCache.get(key));
+  nav.closedKey = key;
+}
 function setShot(name, seconds = 0) {
+  shotName = name;
   const shot = current.S.shots[name];
   const next = shotPose(shot);
   cam.from = cam.base && seconds > 0 ? { position: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov } : null;
@@ -1901,6 +1985,7 @@ function update(dt) {
     body.grow(growth.to, THREE.MathUtils.lerp(growth.from, growth.to.size, k));
     if (growth.t >= growth.dur) growth = null;
   }
+  if (cat.sprite) closeStage();
   if (light.fade !== undefined && gradeNow) applyLight(light.fade > 0 ? 1 - Math.exp(-dt * 3 / light.fade) : 1);
   if (figures.tintTo) figures.tint.lerp(figures.tintTo, 1 - Math.exp(-dt * 2));
 
@@ -2187,6 +2272,7 @@ window.__game = {
   nods,
   sister,
   audio,
+  stage: { STAGE, codes: stageCodes, get shot() { return shotName; } },
   // Offline: map where a cat of this age can stand and jump in the current scene.
   buildNav(stageName) {
     const keep = body.stage;

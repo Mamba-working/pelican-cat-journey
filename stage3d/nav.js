@@ -144,7 +144,10 @@ export class Nav {
       this.column.get(key).push(id);
     });
     this.jumpsFrom = this.nodes.map(() => []);
-    for (const [a, b, dy, d] of this.jumps) this.jumpsFrom[a].push([b, dy, d]);
+    this.jumps.forEach(([a, b, dy, d], j) => this.jumpsFrom[a].push([b, dy, d, j]));
+    // Spots and jumps closed to the cat in the present shot (non-zero), or null.
+    this.closed = null;
+    this.closedJumps = null;
   }
 
   at(id, out = V()) {
@@ -166,11 +169,15 @@ export class Nav {
   nearest(p, tolY) {
     const ci = Math.round((p.x - this.x0) / this.cell), cj = Math.round((p.z - this.z0) / this.cell);
     let best = -1, bd = Infinity;
-    for (let r = 0; r <= 8 && best < 0; r += 2) {
+    // A spot closed to the cat sends it to the nearest open one, which may lie
+    // a piece of furniture away.
+    const far = this.closed ? 24 : 8;
+    for (let r = 0; r <= far && best < 0; r += 2) {
       for (let di = -r - 1; di <= r + 1; di++) {
         for (let dj = -r - 1; dj <= r + 1; dj++) {
           if (ci + di < 0 || cj + dj < 0 || ci + di >= this.ni || cj + dj >= this.nj) continue;
           for (const id of this.column.get((ci + di) * this.nj + (cj + dj)) || []) {
+            if (this.closed?.[id]) continue;
             const n = this.nodes[id];
             const dy = Math.abs(n[2] - p.y);
             if (dy > tolY) continue;
@@ -205,7 +212,7 @@ export class Nav {
       const [iu, ju, yu, mu] = this.nodes[u];
       this.at(u, P);
       const relax = (v, cost, jump) => {
-        if (avoid?.has(v)) return;
+        if (avoid?.has(v) || this.closed?.[v]) return;
         const ng = gu + cost;
         if (ng >= (g.get(v) ?? Infinity)) return;
         this.at(v, Q);
@@ -224,8 +231,8 @@ export class Nav {
         if (v < 0 || !(this.nodes[v][3] & bit)) continue;
         relax(v, this.cell * (di && dj ? Math.SQRT2 : 1), false);
       }
-      for (const [v, dy, d] of this.jumpsFrom[u]) {
-        if (dy > limits.maxUp || d > limits.reach) continue;
+      for (const [v, dy, d, j] of this.jumpsFrom[u]) {
+        if (dy > limits.maxUp || d > limits.reach || this.closedJumps?.[j]) continue;
         relax(v, d + 0.3 * S + Math.max(0, dy) * 0.5, true);
       }
     }
@@ -248,10 +255,10 @@ export class Nav {
         if (!(mu & bit)) continue;
         let v = this.levelAt(iu + di, ju + dj, yu, this.step);
         if (v < 0) v = this.levelAt(iu + di, ju + dj, yu - this.drop / 2, this.drop / 2);
-        if (v >= 0 && this.nodes[v][3] & bit && !seen.has(v)) { seen.add(v); queue.push(v); }
+        if (v >= 0 && this.nodes[v][3] & bit && !seen.has(v) && !this.closed?.[v]) { seen.add(v); queue.push(v); }
       }
-      for (const [v, dy, d] of this.jumpsFrom[u]) {
-        if (dy <= limits.maxUp && d <= limits.reach && !seen.has(v)) { seen.add(v); queue.push(v); }
+      for (const [v, dy, d, j] of this.jumpsFrom[u]) {
+        if (dy <= limits.maxUp && d <= limits.reach && !seen.has(v) && !this.closed?.[v] && !this.closedJumps?.[j]) { seen.add(v); queue.push(v); }
       }
     }
     return [...seen];
@@ -279,7 +286,7 @@ export class Nav {
     for (let t = 1; t <= n; t++) {
       const x = a.x + ((b.x - a.x) * t) / n, z = a.z + ((b.z - a.z) * t) / n;
       const id = this.levelAt(Math.round((x - this.x0) / this.cell), Math.round((z - this.z0) / this.cell), y, this.step);
-      if (id < 0 || !(this.nodes[id][3] & bit) || blocked(x, this.nodes[id][2], z)) return false;
+      if (id < 0 || this.closed?.[id] || !(this.nodes[id][3] & bit) || blocked(x, this.nodes[id][2], z)) return false;
       y = this.nodes[id][2];
     }
     return true;

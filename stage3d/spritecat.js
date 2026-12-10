@@ -167,9 +167,9 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   root.add(card);
   root.userData.look = { snow: { value: 0 }, fur: new THREE.Color(), ground: null };
 
-  // side: which way the body points across the screen; turn: the card's
-  // mirroring, eased through zero toward it; squash: a landing's.
-  const st = { view: 'side', side: 1, turn: 1, pose: 'idle', strip: null, frame: 0, t: 0, cycle: 0, last: null, fade: null, squash: 0, wasAir: false, litAt: -1 };
+  // side: which way the body points across the screen, and so the drawing's
+  // mirroring; squash: a landing's.
+  const st = { view: 'side', side: 1, pose: 'idle', strip: null, frame: 0, t: 0, cycle: 0, last: null, squash: 0, wasAir: false, litAt: -1 };
   const here = new THREE.Vector3(), cam = new THREE.Vector3(), tmp = new THREE.Vector3();
   const qParent = new THREE.Quaternion(), qYaw = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
   const probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color() };
@@ -250,8 +250,9 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       const pose = pick(motion);
       // A pose has only its side drawing; it still faces its own way.
       view(root.parent ? root.parent.rotation.y : 0, pose !== 'walk' && pose !== 'run' && pose !== 'idle');
+      // A new pose or view cuts straight to its drawing, as drawn animation
+      // does; two drawings dissolving into each other read as a double exposure.
       const s = stripFor(pose, age);
-      if (st.strip && s !== st.strip) st.fade = { strip: st.strip, frame: st.frame, t: 0, dur: pose === 'jump' || st.pose === 'jump' ? 0.07 : DISSOLVE };
       if (s !== st.strip || pose !== st.pose) {
         st.t = 0;
         if (!GAITS.has(pose)) st.cycle = 0;
@@ -286,24 +287,16 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       st.frame = f;
       const box = { w: 0, h: 0 };
       show('A', s, f, box);
-      if (st.fade) {
-        st.fade.t += dt;
-        const k = Math.min(1, st.fade.t / st.fade.dur);
-        show('B', st.fade.strip, st.fade.frame, box);
-        U.mixB.value = 1 - k * k * (3 - 2 * k);
-        if (k >= 1) st.fade = null;
-      } else {
-        // A gait steps from drawing to drawing; a slow loop dissolves.
-        show('B', s, f + 1, box);
-        U.mixB.value = GAITS.has(pose) ? 0 : u;
-      }
-      // Turning round squeezes the card through its middle.
-      st.turn += clamp(st.side - st.turn, -dt / 0.09, dt / 0.09);
+      // A gait steps from drawing to drawing; a slow loop dissolves.
+      show('B', s, f + 1, box);
+      U.mixB.value = GAITS.has(pose) ? 0 : u;
+      // Turning round flips the drawing at once, as drawn animation does: a
+      // card squeezed through its middle reads as a sheet of paper.
       st.squash *= Math.exp(-11 * dt);
       const sq = st.squash;
       U.card.value.set(box.w, box.h + BELOW, BELOW);
-      card.scale.set(box.w * st.turn * (1 + 0.08 * sq), (box.h + BELOW) * (1 - 0.1 * sq), 1);
-      U.mirror.value = Math.sign(st.turn) || 1;
+      card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + BELOW) * (1 - 0.1 * sq), 1);
+      U.mirror.value = st.side;
       // Seen from the front or the back, the drawing's lowest paws are the
       // near pair, half a body toward the camera from the middle: the card
       // stands there. Seen from the side, the near flank is a half body's
