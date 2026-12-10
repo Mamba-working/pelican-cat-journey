@@ -129,11 +129,15 @@ const fragmentShader = `
       vec2 uv = (r.xy / -r.z) / base * 0.5 + 0.5;
       float rim = smoothstep(0.85, 0.35, a) * wrap;
       vec3 room = textureLod(paint, uv, 4.0).rgb;
-      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.25 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
+      // Only a breath of it: on the drawing's dark outline more reads as a pale line round the cat.
+      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.06 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
     }
     // Over the cached painting the edge blends; in a live frame the splats
     // behind are drawn after the cat, so the edge is cut at half cover.
-    if (soft < 0.5 ? a < 0.5 : a < 0.004) discard;
+    // Only what shows of the cat marks the stencil that keeps the floor's
+    // shadow off it: the nearly clear fringe round it must not, or a ring of
+    // unshadowed floor shines round the cat like a pale outline.
+    if (soft < 0.5 ? a < 0.5 : a < 0.3) discard;
     // Drawn larger than its pixels, the drawing's soft matte would show the
     // floor through a wide band round it (a halo): the edge is cut at half
     // cover and anti-aliased over about a screen pixel and a half instead.
