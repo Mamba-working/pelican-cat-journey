@@ -1,0 +1,19 @@
+main.js
+  s_880f08461c9f53::t_487028001b3b49 60-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "86fbf124790469ca9a2d892610da41ce6dd808fb",
+  "prompts": {},
+  "sessions": {
+    "s_880f08461c9f53": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6219b5b7-24aa-4afa-a92c-f3fca5ff237b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
