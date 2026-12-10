@@ -586,7 +586,9 @@ export class Figures {
       const F = f.spec.frames;
       if (F) {
         // Each figure starts its loop at its own place, so two never move together.
-        const i = (Math.floor(time * F.fps) + f.start) % F.n;
+        // A drawing can also be held (hold: its index) or played through once
+        // from a moment (onceAt), stopping on its last.
+        const i = f.hold != null ? f.hold : f.onceAt != null ? Math.min(F.n - 1, Math.max(0, Math.floor((time - f.onceAt) * F.fps))) : (Math.floor(time * F.fps) + f.start) % F.n;
         f.U.cell.value.set((i % F.cols) / F.cols, 1 - (Math.floor(i / F.cols) + 1) / F.rows, 1 / F.cols, 1 / F.rows);
       }
       // Stand upright, face the camera.

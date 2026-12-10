@@ -10,6 +10,8 @@ const FILES = {
 };
 const MUSIC = { bach: 'assets/sound/bach-prelude.m4a', swan: 'assets/sound/the-swan.m4a' };
 const LEVEL = { bach: 0.42, swan: 0.5 };
+// The two taps are notes of one phrase (2D sound.js): the call, then the answer.
+const CALL = [659.25, 830.61], ANSWER = [987.77, 1318.51];
 // Paws: one sprite of CC0 hits (Kenney, Impact Sounds; assets/sfx/CREDITS.txt),
 // fixed slots of 0.4 s, each hit 0.03 s in (played from `skip`, so it sounds
 // at once), [first slot, count] for each kind.
@@ -323,6 +325,100 @@ export class GameAudio {
       o.connect(lp).connect(g).connect(this.master);
       o.start(t0 + at);
       o.stop(t0 + at + 0.3);
+    }
+  }
+
+  // White noise, `seconds` long, made once per length.
+  noise(seconds) {
+    this.noiseBufs = this.noiseBufs || {};
+    if (!this.noiseBufs[seconds]) {
+      const len = Math.max(1, Math.floor(this.ctx.sampleRate * seconds)), buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.noiseBufs[seconds] = buf;
+    }
+    return this.noiseBufs[seconds];
+  }
+
+  // One note of the two taps' phrase: a soft music box over the touch itself.
+  note(freq, gain = 0.3, at = 0) {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + at;
+    for (const [m, a] of [[1, 1], [2, 0.28], [3, 0.07]]) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.value = freq * m;
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(gain * a, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.8 / m);
+      o.connect(g).connect(this.master);
+      o.start(t0);
+      o.stop(t0 + 2);
+    }
+  }
+
+  // The n-th (1 or 2) touch of the call, or of the answer. The call rises
+  // E5, G#5; the answer completes the phrase, B5, E6. Unanswered, it stops halfway.
+  call(n, gain = 0.5) { this.tap(false, gain * 0.6); this.note(CALL[n - 1], gain * 0.5); }
+  answer(n, gain = 0.5) { this.tap(true, gain * 0.5); this.note(ANSWER[n - 1], gain * 0.5); }
+
+  // A soft touch: a paw pad on wood or a fingertip on skin; `high` is lighter and brighter.
+  tap(high = false, gain = 0.55) {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(), og = this.ctx.createGain();
+    o.frequency.setValueAtTime(high ? 330 : 210, t0);
+    o.frequency.exponentialRampToValueAtTime(high ? 190 : 120, t0 + 0.09);
+    og.gain.setValueAtTime(0, t0);
+    og.gain.linearRampToValueAtTime(gain, t0 + 0.004);
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+    o.connect(og).connect(this.master);
+    o.start(t0);
+    o.stop(t0 + 0.2);
+    const n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), ng = this.ctx.createGain();
+    n.buffer = this.noise(0.05);
+    f.type = 'bandpass';
+    f.frequency.value = high ? 2400 : 1500;
+    ng.gain.value = gain * 0.35;
+    n.connect(f).connect(ng).connect(this.master);
+    n.start(t0);
+  }
+
+  // A page turning: a dry swish.
+  paper(gain = 0.35) {
+    if (!this.ctx) return;
+    const n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain(), t0 = this.ctx.currentTime;
+    n.buffer = this.noise(0.45);
+    f.type = 'bandpass';
+    f.Q.value = 0.8;
+    f.frequency.setValueAtTime(900, t0);
+    f.frequency.exponentialRampToValueAtTime(3800, t0 + 0.3);
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(gain, t0 + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
+    n.connect(f).connect(g).connect(this.master);
+    n.start(t0);
+  }
+
+  // A small bright chime: a thing settling into the album.
+  chime(gain = 0.25) {
+    this.note(1318.51, gain * 0.6);
+    this.note(1975.53, gain * 0.35, 0.09);
+  }
+
+  // The cat's own collar bell, rung `times` times (not the bicycle's).
+  collar(times = 2, gain = 0.22) {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    for (let k = 0; k < times; k++) {
+      for (const [f, a] of [[2480, 1], [3720, 0.45], [5300, 0.18]]) {
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain(), at = t0 + k * 0.42;
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(gain * a, at + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 1.4);
+        o.connect(g).connect(this.master);
+        o.start(at);
+        o.stop(at + 1.5);
+      }
     }
   }
 }

@@ -16,7 +16,16 @@ import { Blizzard, Snowfall, NightLight, PawPrints } from './blizzard.js';
 import { SecondOrder } from './dynamics.js';
 import { Backdrop, Veil } from './backdrop.js';
 import { paintLight, OFF_CAT } from './catlook.js';
-import { SCENES, ACTS, STAGES, GRADES, MEMORIES, CALLS, SURFACES, TAPS } from './story.js';
+import { SCENES, ACTS, STAGES, GRADES, MEMORIES, CALLS, SURFACES, TAPS, PAGES, ITEMS, FIRST_BACK } from './story.js';
+import { Album } from './album.js';
+import { buildCage, buildPages } from './sets.js';
+// Scenes built in code (sets.js), by SCENES[id].set. Chapter 5's pages run
+// from the last memory back to the first (the station page shows its hug).
+const RUN_ORDER = ['station', 'commute', 'tianai', 'hotel', 'friday', 'winter', 'computer', 'pretend', 'meet'];
+const SETS = {
+  cage: buildCage,
+  pages: () => buildPages(RUN_ORDER.map((id) => { const p = PAGES.find((x) => x.id === id); return { ...p, flipPhoto: p.flip ? 'album/hug-5.webp' : null }; }))
+};
 
 const $ = (id) => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -184,6 +193,7 @@ const loaded = {}, loading = {};
 function loadScene(id) {
   loading[id] ??= (async () => {
     const S = SCENES[id];
+    if (S.set) return loadSet(id, S);
     const splat = new SplatMesh({ url: knob('lite') ? S.splat.replace(/\.spz$/, '-lite.spz') : S.splat });
     splat.visible = false;
     // A generated scene that leans is turned upright (SCENES.level), splats and collider alike.
@@ -191,13 +201,26 @@ function loadScene(id) {
     if (level) level.decompose(splat.position, splat.quaternion, splat.scale);
     scene.add(splat);
     const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [solid, nav, stage] = await Promise.all([World.loadGeometry(S.collider), json(S.nav ?? `assets/nav/${id}.json`), cat.sprite ? json(`stage/${id}.json`) : null, splat.initialized]);
+    const [solid, nav, stage] = await Promise.all([World.loadGeometry(S.collider), json(S.nav ?? `assets/nav/${id}.json`), cat.sprite && !S.noStage ? json(`stage/${id}.json`) : null, splat.initialized]);
     if (level) solid.applyMatrix4(level);
     const boundary = boundaryGeometry(S.polygon, S.floorY, S.wallHeight);
     loaded[id] = { id, S, splat, world: World.from([solid, boundary]), pick: World.from([solid]), nav: nav ? new Nav(nav) : null, stage };
     return loaded[id];
   })();
   return loading[id];
+}
+
+// A scene built in code: drawn live (it is light), stood on and bumped into
+// as built, its walk map made on loading (it is small).
+async function loadSet(id, S) {
+  const built = await SETS[S.set]();
+  const splat = built.group;
+  splat.visible = false;
+  scene.add(splat);
+  const world = World.from([built.collider, boundaryGeometry(S.polygon, S.floorY, S.wallHeight)]);
+  // Its walk map is made when it becomes the stage (setupAct), with the cat in it.
+  loaded[id] = { id, S, splat, world, pick: World.from([built.collider]), nav: null, stage: null, set: built };
+  return loaded[id];
 }
 
 // ---------------------------------------------------------------- grading
@@ -287,7 +310,9 @@ const cam = {
   ease: { yaw: new SecondOrder(0.6, 1, 0), pitch: new SecondOrder(0.6, 1, 0.5), zoom: new SecondOrder(0.4, 1, 0) }
 };
 const camInv = new THREE.Quaternion(), camLocal = V(), camFocus = V(), camLead = V();
-const fullZoom = () => Math.min(1, PAINT_ASPECT / camera.aspect);
+// The painting's own shape (a built scene can be wider than 16:9).
+const paintAspect = () => current?.S.aspect ?? PAINT_ASPECT;
+const fullZoom = () => Math.min(1, paintAspect() / camera.aspect);
 function settleCamera() {
   cam.yaw = cam.pitch = cam.aimYaw = cam.aimPitch = 0;
   cam.zoom = cam.aimZoom = fullZoom();
@@ -302,7 +327,7 @@ function shotPose(shot) {
     const m = new THREE.Matrix4().lookAt(V(...shot.position), V(...shot.look), V(0, 1, 0));
     q.setFromRotationMatrix(m);
   }
-  return { position: V(...shot.position), q, fov: shot.fov ?? 42.6 };
+  return { position: V(...shot.position), q, fov: shot.fov ?? 42.6, track: shot.track ?? null };
 }
 // Where the drawn cat may go in a shot. A flat drawing cannot pass between
 // furniture: a leg or a rail standing at the cat's own depth cuts it in two,
@@ -391,7 +416,7 @@ function closeStage() {
 // into the next, the shot cuts to that room's, as fixed-camera games do.
 function followZones() {
   const S = current?.S;
-  if (!S?.zones || body.mode !== 'ground' || memory) return;
+  if (!S?.zones || body.mode !== 'ground' || memory || cam.lock) return;
   const d = body.pos.x * S.axis[0] + body.pos.z * S.axis[1];
   const inside = (z) => d >= (z.from ?? -Infinity) && d <= (z.to ?? Infinity);
   const now = S.zones.find((z) => z.shot === shotName);
@@ -430,7 +455,7 @@ const qYaw = new THREE.Quaternion(), qPitch = new THREE.Quaternion();
 // captured that much wider so it covers every view the camera can take.
 const corner = new THREE.Vector3(), qTurn = new THREE.Quaternion();
 function frameSpread() {
-  const B = cam.base, Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * PAINT_ASPECT;
+  const B = cam.base, Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * paintAspect();
   const full = fullZoom(), least = Math.min(game.act?.zoomMin ?? ZOOM_MIN, full);
   let most = 1;
   for (let i = 0; i <= 12; i++) {
@@ -449,7 +474,10 @@ function frameSpread() {
 function updateCamera(dt) {
   const B = cam.base;
   if (!B) return;
-  const Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * PAINT_ASPECT;
+  // A tracking shot (the album's pages): the camera rides alongside the cat,
+  // `track` metres ahead of it along x.
+  if (B.track !== null && B.track !== undefined) B.position.x = damp(B.position.x, body.pos.x + B.track, 2.6, dt);
+  const Tv0 = Math.tan(THREE.MathUtils.degToRad(B.fov) / 2), Th0 = Tv0 * paintAspect();
   const u = body.S, inv = camInv.copy(B.q).invert(), J = body.jump;
   // Height from where the cat last stood: a jump up is framed once it lands;
   // a jump down, whose landing is known, from the top of its arc.
@@ -476,7 +504,9 @@ function updateCamera(dt) {
   const narrow = 1 - 0.6 * smoother(clamp((cam.rest - 1.5) / 2.5, 0, 1));
   const dist = Math.max(0.3 * body.S, -local.z);
   const least = Math.min(game.act?.zoomMin ?? ZOOM_MIN, fullZoom());
-  const zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * CAT_SHARE * Tv0), least, fullZoom()) : fullZoom();
+  // How much of the frame the cat should fill; a chapter can ask for closer (the kittens in the wide cage).
+  const share = CAT_SHARE * (game.frameK ?? game.act?.catZoom ?? 1);
+  const zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * share * Tv0), least, fullZoom()) : fullZoom();
   const band = DEAD.zoom * narrow;
   cam.aimZoom = follow ? clamp(cam.aimZoom, zoomTo - band, zoomTo) : zoomTo;
   cam.zoom = clamp(cam.ease.zoom.update(dt, clamp(cam.aimZoom, least, fullZoom())), least, fullZoom());
@@ -916,12 +946,12 @@ function updateBubbles() {
 // A film clip as part of the story (no memory caption), with the line said
 // over it, opened and closed through the veil like a memory. Without the clip
 // yet, the line alone on a white card.
-async function playFilm(id, { line = '', lineAt = 0.4 } = {}) {
+async function playFilm(id, { line = '', lineAt = 0.4, meow = true } = {}) {
   const url = `assets/memories/${id}.mp4`;
   const ok = await fetch(url, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
   audio.duck(true);
   if (!ok) {
-    audio.meow(body.stage.voice);
+    if (meow) audio.meow(body.stage.voice);
     await card({ title: line }, { seconds: testMode ? 1 : 4.5, white: true });
     audio.duck(false);
     // The paper lifts, unless the story turns straight to another card.
@@ -943,7 +973,7 @@ async function playFilm(id, { line = '', lineAt = 0.4 } = {}) {
     video.addEventListener('timeupdate', () => {
       if (!said && video.duration && video.currentTime > video.duration * lineAt) {
         said = true;
-        audio.meow(body.stage.voice);
+        if (meow) audio.meow(body.stage.voice);
         el.querySelector('.line').textContent = line;
         el.querySelector('.line').classList.add('show');
       }
@@ -1013,6 +1043,8 @@ function startBlizzard(config) {
   });
 }
 const windDir = V(-0.93, 0, 0.37), wind = V(), flakeLight = V();
+// How much of the act's snow falls (chapter 5 brings it in as the cat nears the blank pages).
+let snowK = 1;
 // The night's pools of light: around the cat, and under the torch that finds it.
 const lights = [{ at: V(), level: 0 }, { at: V(), level: 0, r: 2.2 }];
 function updateWeather(dt) {
@@ -1035,7 +1067,7 @@ function updateWeather(dt) {
     // Focus on the cat; the flakes around it catch its light.
     const focus = camera.position.distanceTo(body.pos);
     flakeLight.set(body.pos.x, body.pos.y + 0.35 * u, body.pos.z);
-    for (const l of snowLayers) l.update(dt, gameTime, { wind, fall: (1.1 + 0.8 * g) * u, density: 0.55 + 0.25 * g, focus, streak: 0.012 + 0.018 * g * g, pool: flakeLight, poolI: 0.55 * poolLevel.y, renderer });
+    for (const l of snowLayers) l.update(dt, gameTime, { wind, fall: (1.1 + 0.8 * g) * u, density: (0.55 + 0.25 * g) * snowK, focus, streak: 0.012 + 0.018 * g * g, pool: flakeLight, poolI: 0.55 * poolLevel.y, renderer });
   }
   if (night) {
     // The cat's pool dims while it curls up in the snow; the torch brings its
@@ -1081,7 +1113,7 @@ function tickTime(dt) {
 // ---------------------------------------------------------------- the cat's acting
 // A beat can ask the cat to lie down, knead, reach out or look about; the
 // animator reads these as the same pose hints the walk uses.
-let pose = null, faceTo = null, callT = 0, held = null, growth = null;
+let pose = null, faceTo = null, callT = 0, held = null, growth = null, gaitNow = null;
 function poseHints(motion, dt) {
   if (!pose) return;
   pose.t += dt;
@@ -1095,6 +1127,9 @@ function poseHints(motion, dt) {
     case 'paw': motion.reach = 0.75 * smoother(clamp(t / 0.7, 0, 1)); break;
     case 'look': motion.glance = 0.25 * Math.sin(t * 1.3); break;
     case 'crouch': motion.rest = 0.38 * smoother(clamp(t / 0.6, 0, 1)); break;
+    // Drawn actions of their own (spritecat.js SETS): looking up, collapsing in the snow.
+    case 'lookup': case 'collapse': case 'sniff': motion.act = pose.kind; break;
+    case 'scrub': motion.act = pose.act; motion.frame = pose.from + Math.min(pose.to - pose.from, Math.floor(t * 24)); break;
   }
 }
 
@@ -1115,7 +1150,8 @@ const D = {
   show: (id, seconds) => figures.show(id, seconds),
   hide: (id, seconds) => figures.hide(id, seconds),
   travel: (id, points, speed, opts) => figures.travel(id, points, speed, opts),
-  pose(kind) { pose = kind ? { kind, t: 0 } : null; },
+  // A pose, by name; a 'scrub' plays a drawn action's frames from..to (24 a second) and holds the last.
+  pose(kind, opts = {}) { pose = kind ? { kind, t: 0, ...opts } : null; },
   // A thing that takes up floor (a bowl, the tray) lets the cat right up to it
   // while it uses it, and takes its floor back after.
   unblock(id, off) {
@@ -1176,6 +1212,364 @@ const D = {
   glowAt(id, at) { const g = glows.get(id); if (g) g.at.set(...at); }
 };
 
+// ---------------------------------------------------------------- chapter scripts
+// A chapter of the script (story.js) is one async script over D. It waits on
+// beats the player brings the cat to, on taps at targets, on things the cat
+// fetches, and on the album, as the 2D game's chapters do.
+const PAW_SVG = '<svg viewBox="0 0 64 64"><ellipse cx="32" cy="40" rx="13" ry="11"/><ellipse cx="17" cy="26" rx="5.5" ry="7"/><ellipse cx="27" cy="18" rx="5.5" ry="7.5"/><ellipse cx="38" cy="18" rx="5.5" ry="7.5"/><ellipse cx="48" cy="26" rx="5.5" ry="7"/></svg>';
+// A place to tap: a soft ring with a paw on a point of the scene (or of a figure).
+const targets = new Set();
+function target(anchor, { ring = 34 } = {}) {
+  const el = document.createElement('div');
+  el.className = 'tgt';
+  el.style.setProperty('--r', `${ring}px`);
+  el.innerHTML = `<i></i><b>${PAW_SVG}</b>`;
+  document.body.appendChild(el);
+  const t = { el, anchor, on: null, screen: null };
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    rouse();
+    if (t.on) t.on(e.clientX, e.clientY);
+    else el.animate([{ scale: 1 }, { scale: 0.9 }, { scale: 1 }], { duration: 220 });
+  });
+  targets.add(t);
+  placeTarget(t);
+  return t;
+}
+function placeTarget(t) {
+  const a = typeof t.anchor === 'function' ? t.anchor() : t.anchor;
+  t.screen = a && toScreen(Array.isArray(a) ? V(...a) : a);
+  t.el.style.transform = t.screen ? `translate(${t.screen.x.toFixed(1)}px, ${t.screen.y.toFixed(1)}px)` : 'translate(-999px, 0)';
+}
+function untarget(t) {
+  if (!t || !targets.has(t)) return;
+  targets.delete(t);
+  t.el.classList.add('gone');
+  setTimeout(() => t.el.remove(), 500);
+}
+function tapOn(t) {
+  return new Promise((resolve) => {
+    t.el.classList.add('wait');
+    t.on = (x, y) => {
+      t.on = null;
+      t.el.classList.remove('wait');
+      t.el.animate([{ scale: 1 }, { scale: 0.82 }, { scale: 1 }], { duration: 260 });
+      ripple(x, y);
+      resolve();
+    };
+  });
+}
+// Two taps, each answered by `each(n)` before the next is taken.
+async function touchTwice(t, each) {
+  for (let n = 1; n <= 2; n++) {
+    await tapOn(t);
+    await each(n, t);
+  }
+}
+// The waiting target nearest the middle of the screen takes a key press.
+function keyTarget() {
+  const t = [...targets].find((x) => x.on && x.screen);
+  if (t) t.on(t.screen.x, t.screen.y);
+  return Boolean(t);
+}
+
+// Things the cat fetches: a small drawing of the thing, glowing, where it lies.
+const things = new Map();
+async function placeThing(id, { item, at, height = 0.08, stand = at, verb = '叼起来', flip = false }) {
+  await addFigure(`thing-${id}`, { src: ITEMS[item].src, at, height, ground: true, shadow: 0.35, flip });
+  addGlow({ id: `thing-${id}`, at: [at[0], at[1] + height * 0.55, at[2]], color: 'rgba(255,226,160,0.9)', size: 0.07, strength: 0.75, flicker: 0.12 });
+  things.set(id, { id, item, at, stand, height, verb });
+}
+// The cat touches the thing; it lifts off and flies into the album button.
+async function pickUp(t) {
+  D.face(t.at);
+  await wait(0.3);
+  // The filmed tap: the paw lifts and comes down on the thing (frame 43).
+  pose = { kind: 'scrub', act: 'tap', from: 26, to: 50, t: 0 };
+  await wait(0.72);
+  const s = toScreen(V(t.at[0], t.at[1] + t.height * 0.5, t.at[2]));
+  figures.hide(`thing-${t.id}`, 0.12);
+  const g = glows.get(`thing-${t.id}`);
+  if (g) g.on = false;
+  audio.tap(true, 0.3);
+  await flyToAlbum(ITEMS[t.item].src, s);
+  things.delete(t.id);
+  pose = null;
+}
+function flyToAlbum(src, from) {
+  const btn = $('albumBtn');
+  btn.classList.remove('hide');
+  const r = btn.getBoundingClientRect(), size = 58;
+  const fx = from ? from.x : innerWidth / 2, fy = from ? from.y : innerHeight / 2;
+  const el = document.createElement('img');
+  el.src = src;
+  el.className = 'flyer';
+  Object.assign(el.style, { left: `${fx - size / 2}px`, top: `${fy - size / 2}px`, width: `${size}px`, height: `${size}px` });
+  document.body.appendChild(el);
+  const dx = r.left + r.width / 2 - fx, dy = r.top + r.height / 2 - fy;
+  return el.animate([
+    { transform: 'translate(0,0) scale(.7)', opacity: 0.7 },
+    { transform: `translate(${dx * 0.45}px,${dy * 0.45 - 70}px) scale(1.35)`, opacity: 1, offset: 0.5 },
+    { transform: `translate(${dx}px,${dy}px) scale(.45)`, opacity: 0.9 }
+  ], { duration: 950, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).finished.then(() => {
+    el.remove();
+    audio.chime(0.3);
+    btn.animate([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], { duration: 420 });
+  });
+}
+
+// iOS plays a video with sound only if that element was first started by a tap.
+function unlockVideo() {
+  if (!albumVideo.getAttribute('src')) albumVideo.src = 'assets/memories/meet.mp4';
+  albumVideo.muted = true;
+  albumVideo.play()?.then(() => { albumVideo.pause(); albumVideo.muted = false; }).catch(() => {});
+}
+// The album as it is on reaching chapter `index`: the pages the chapters
+// before it filled, the first photo taped, 以后 still blank.
+function albumAt(index) {
+  album.filled = new Set(ACTS.slice(0, index).flatMap((a) => a.fills || []));
+  album.sealed = true;
+  album.laterShown = false;
+  album.at = 1;
+  album.persist();
+  showAlbumButton();
+}
+async function albumWith(fn) {
+  albumUp = true;
+  game.busy = true;
+  setHint('');
+  body.cancelGoal('album');
+  try { await fn(); } finally { albumUp = false; showAlbumButton(); }
+}
+
+Object.assign(D, {
+  // Wait until the player brings the cat here (and the beat's own run has played).
+  beat: (spec) => D.anyBeat([spec]),
+  anyBeat(specs) {
+    // The player has the cat again: whatever the scene had it doing ends.
+    pose = null;
+    faceTo = null;
+    return new Promise((resolve) => {
+      game.live = specs.map((x) => ({ radius: 0.3, ...x, resolve }));
+      game.busy = false;
+      showBeat();
+    });
+  },
+  // A cutscene: the player's taps on the scene wait until it is over.
+  busy(on) { game.busy = on; },
+  target: (anchor, opts) => target(anchor, opts),
+  untarget: (t) => untarget(t),
+  tapOn: (t) => tapOn(t),
+  touchTwice: (t, each) => touchTwice(t, each),
+  ripple: (p) => { const q = toScreen(V(...p)); if (q) ripple(q.x, q.y); },
+  thing: (id, spec) => placeThing(id, spec),
+  // Wait until the cat has brought back one of these things; which one.
+  fetch(ids, hint = '') {
+    return D.anyBeat(ids.map((id, i) => {
+      const t = things.get(id);
+      return { id, hint: i ? '' : hint, verb: t.verb, at: t.stand, label: [t.at[0], t.at[1] + t.height + 0.02, t.at[2]], radius: 0.26, run: () => pickUp(t) };
+    }));
+  },
+  put: (page, item) => albumWith(async () => {
+    const img = new Image();
+    img.src = ITEMS[item].src;
+    await album.place(page, img, $('albumBtn').getBoundingClientRect());
+  }),
+  albumFirst: () => albumWith(() => album.first()),
+  leaf: () => albumWith(() => album.leaf()),
+  unseal: () => albumWith(() => album.unseal()),
+  later: () => albumWith(() => album.later()),
+  closeAlbum() { album.busy = false; album.close(); },
+  call: (n) => audio.call(n),
+  answer: (n) => audio.answer(n),
+  tap: (high, gain) => audio.tap(high, gain),
+  collar: (times) => audio.collar(times),
+  clock: (on) => audio.loop('clock', on, 0.35),
+  wind: (level) => audio.wind(level),
+  footsteps: async (n = 4, gap = 0.5) => { for (let i = 0; i < n; i++) { audio.step('wood', { weight: 6, size: 3 }); await wait(gap); } },
+  // Put the cat here at once (under a card or a cut).
+  place(at, heading = body.heading) { body.cancelGoal('place'); body.teleport(...at, heading); },
+  // A light in the scene, made now (a lamp coming on).
+  light(spec) { addGlow({ ...spec, on: false }); requestAnimationFrame(() => { const g = glows.get(spec.id); if (g) g.on = true; }); },
+  holdCamera(on) { cam.lock = on; },
+  // Something to do on the way, not waited on (the durian).
+  extra(spec) { game.more.push({ radius: 0.3, ...spec }); },
+  // Atlas groups wanted now on top of the chapter's own (the bowl's eating, the tray's digging).
+  needAtlas: (groups) => cat.need?.([...(game.act?.atlas ?? []), ...groups]) ?? Promise.resolve(),
+  // (The test player's ?auto holds it down by itself.)
+  runHold(on) { runHold = on ? { held: testMode && knob('auto'), burst: 0, at: 0, slow: 1, dir: V(1, 0, 0) } : null; game.free = on; },
+  runSlow(k) { if (runHold) runHold.slow = k; },
+  snowAmount(k) { snowK = k; },
+  whiteWash(k) { $('storm').style.opacity = k.toFixed(3); },
+  // The view pulls back to the whole painting, and holds there.
+  async pullBack(seconds = 3) { cam.lock = true; await wait(seconds); },
+  // How much of the frame the cat (or where it was) fills from now: smaller is wider.
+  frame(k) { game.frameK = k; }
+});
+// The built scene's own moving parts (the cage door), read when asked.
+Object.defineProperty(D, 'set', { get: () => current?.set ?? null });
+
+
+// ---------------------------------------------------------------- chapter 1 kit
+// The 2D game's drawings, stood in the 3D cage: the sister (one standee per
+// drawing of hers, one shown at a time), the two kittens curled together, the
+// hand that waits palm up, the eyes in the dark of the little house, the two
+// visitors' shadows. Kitten strips are drawn at 200 px a standing height.
+const KITTEN_PX = 200;
+let stripMeta = null;
+const kittenH = () => 0.7 * 0.36 * (current.S.unit ?? 1) * STAGES.kitten.size;
+async function addStrip(id, name, at, { anchor = [0.5, 0.97], hidden = true, flip = false, shadow = 0.1, height = null } = {}) {
+  stripMeta ??= await fetch('sprites/sprites.json').then((r) => r.json());
+  const m = stripMeta[name];
+  await addFigure(id, { src: `sprites/${name}.webp`, frames: { cols: m.n, rows: 1, n: m.n, fps: m.fps }, at, height: height ?? (m.fh / KITTEN_PX) * kittenH(), anchor, hidden, flip, shadow, idle: 0 });
+  return figures.get(id);
+}
+// Moves a standee to a point over some seconds, along an arc `arc` high.
+const tweens = [];
+function tween(f, to, seconds, arc = 0) {
+  return new Promise((resolve) => tweens.push({ f, from: f.pos.clone(), to: V(...to), arc, t: 0, dur: Math.max(seconds, 1e-3), resolve }));
+}
+function updateTweens(dt) {
+  for (let i = tweens.length - 1; i >= 0; i--) {
+    const w = tweens[i];
+    w.t = Math.min(1, w.t + dt / w.dur);
+    const k = w.arc ? w.t : smoother(w.t);
+    w.f.pos.lerpVectors(w.from, w.to, k);
+    w.f.pos.y += w.arc * 4 * w.t * (1 - w.t);
+    if (w.t >= 1) { tweens.splice(i, 1); w.resolve(); }
+  }
+}
+const sis = {
+  poses: { cling: 'ksis-cling', paw: 'ksis-paw', walk: 'ksis-walk', jump: 'ksis-jump' },
+  now: null,
+  async setup(at, flip = false) {
+    for (const [pose, name] of Object.entries(sis.poses)) await addStrip(`sis-${pose}`, name, at, { flip, anchor: pose === 'cling' ? [0.5, 0.92] : [0.5, 0.97] });
+    sis.now = null;
+  },
+  fig: (pose = sis.now) => figures.get(`sis-${pose}`),
+  // One drawing shown: looping, held on one frame, or played through once.
+  pose(pose, { frame = null, once = false } = {}) {
+    const prev = sis.fig(), f = sis.fig(pose);
+    if (!f) return;
+    if (prev && prev !== f) {
+      f.pos.copy(prev.pos);
+      f.flip = prev.flip;
+      figures.hide(`sis-${sis.now}`, 0.06);
+    }
+    f.hold = frame;
+    f.onceAt = once ? gameTime : null;
+    figures.show(`sis-${pose}`, prev ? 0.06 : 0.6);
+    sis.now = pose;
+  },
+  // Faces right (1) or left (-1) across the picture.
+  face(dir) { for (const p of Object.keys(sis.poses)) { const f = sis.fig(p); if (f) f.flip = dir; } },
+  at: () => sis.fig()?.pos.toArray() ?? [0, 0, 0],
+  head: () => { const p = sis.fig()?.pos; return p ? V(p.x, p.y + kittenH() * (sis.now === 'cling' ? 1.25 : 0.8), p.z) : V(); },
+  async hop(to, { arc = 0.08, seconds = 0.5 } = {}) {
+    const from = sis.fig().pos;
+    sis.face(Math.sign(to[0] - from.x) || sis.fig().flip);
+    sis.pose('jump', { once: true });
+    await tween(sis.fig(), to, seconds, arc * (current.S.unit ?? 1));
+    sis.pose('paw', { frame: 0 });
+  },
+  async walk(to, speed = 0.22) {
+    const from = sis.fig().pos;
+    sis.face(Math.sign(to[0] - from.x) || sis.fig().flip);
+    sis.pose('walk');
+    await tween(sis.fig(), to, Math.hypot(to[0] - from.x, to[2] - from.z) / speed);
+    sis.pose('paw', { frame: 0 });
+  },
+  hide() { for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 0.4); sis.now = null; }
+};
+// The two kittens as one drawing (curled together), and back again.
+async function pairUp(at) {
+  await addStrip('pair', 'kkcurl', at, { hidden: true });
+  const f = figures.get('pair');
+  f.onceAt = gameTime;
+  figures.show('pair', 1.2);
+  catHolder.visible = false;
+  for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 1.2);
+}
+function unpair() {
+  figures.hide('pair', 0.4);
+  catHolder.visible = true;
+  if (sis.now) figures.show(`sis-${sis.now}`, 0.4);
+}
+// The hand: the 2D game's arm (3 drawings, palm up, the sleeve to the right).
+// Its palm, where the kitten sits, is a fifth across and halfway up the drawing.
+const PALM = [-0.09, 0.36, 0.04];
+const hand = {
+  async come(at, from, height = kittenH() * 1.55) {
+    await addStrip('hand', 'arm', from, { hidden: true, anchor: [0.27, 0.94], shadow: 0.14, height });
+    figures.get('hand').hold = 0;
+    figures.show('hand', 0.8);
+    await tween(figures.get('hand'), at, 2.2);
+  },
+  palm: () => (figures.get('hand') ? figures.pointOn('hand', PALM, camera) : V()),
+  answer(n) { const f = figures.get('hand'); if (f) f.hold = n % 3; },
+  async lift(to, seconds = 2.6) { await tween(figures.get('hand'), to, seconds); },
+  leave() { figures.hide('hand', 1); }
+};
+// Two eyes in the dark of the little house, blinking now and then.
+const peekEl = document.createElement('div');
+peekEl.className = 'peek';
+peekEl.innerHTML = '<i></i><i></i>';
+document.body.appendChild(peekEl);
+let peekAt = null;
+function placePeek() {
+  const s = peekAt && toScreen(peekAt);
+  peekEl.style.transform = s ? `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)` : 'translate(-999px, 0)';
+}
+// Two people in front of the cage: their shadows come up over it, then sink as they crouch.
+const visitorsEl = document.createElement('div');
+visitorsEl.id = 'visitors';
+visitorsEl.innerHTML = '<img src="assets/figures/lin-stand.png" alt=""><img src="assets/figures/wu-stand.png" alt="">';
+document.body.appendChild(visitorsEl);
+
+// A person's shadow thrown on a wall (Lin in the old flat): their standing
+// drawing, black and blurred, laid flat on the wall, faint.
+const wallShadows = new Map();
+async function wallShadow(id, src, at, height, opacity = 0.22, seconds = 2) {
+  const img = await loadImage(src);
+  const k = 256 / img.height, cv = document.createElement('canvas');
+  cv.width = Math.round(img.width * k) + 48;
+  cv.height = 256 + 48;
+  const g = cv.getContext('2d');
+  g.filter = 'brightness(0) blur(7px)';
+  g.drawImage(img, 24, 24, cv.width - 48, 256);
+  const tex = new THREE.CanvasTexture(cv);
+  const w = (height * cv.width) / cv.height;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, height * (cv.height / 256)).translate(0, (height * (cv.height / 256)) / 2 - height * (24 / 256), 0), new THREE.MeshBasicMaterial({ color: 0x1a1220, alphaMap: tex, transparent: true, opacity: 0, depthWrite: false }));
+  mesh.position.set(...at);
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+  wallShadows.get(id)?.mesh.removeFromParent();
+  wallShadows.set(id, { mesh, to: opacity, rate: opacity / Math.max(seconds, 0.01) });
+}
+function updateWallShadows(dt) {
+  for (const [id, w] of wallShadows) {
+    const m = w.mesh.material;
+    m.opacity += Math.sign(w.to - m.opacity) * Math.min(Math.abs(w.to - m.opacity), w.rate * dt);
+    if (w.to === 0 && m.opacity <= 0) { w.mesh.removeFromParent(); wallShadows.delete(id); }
+  }
+}
+function clearWallShadows() { for (const w of wallShadows.values()) w.mesh.removeFromParent(); wallShadows.clear(); }
+
+Object.assign(D, {
+  wallShadow: (id, src, at, height, opacity, seconds) => wallShadow(id, src, at, height, opacity, seconds),
+  unshadow(id, seconds = 1.5) { const w = wallShadows.get(id); if (w) { w.to = 0; w.rate = w.mesh.material.opacity / Math.max(seconds, 0.01); } },
+  sis,
+  pair: (at) => pairUp(at),
+  unpair,
+  hand,
+  peek(at) { peekAt = at ? V(...at) : null; peekEl.classList.toggle('show', Boolean(at)); placePeek(); },
+  catHidden(on) { catHolder.visible = !on; },
+  gait(name) { gaitNow = name; },
+  visitors(state) { visitorsEl.className = state || ''; },
+  async leapTo(p) { const q = Array.isArray(p) ? p : p.toArray(); await D.leap(q); }
+});
+
 // ---------------------------------------------------------------- figures
 const RIDER_PX = 194; // canvas pixels per metre of bike at scale 1
 // A rider: the film's two cyclists, pedals turning with the distance ridden,
@@ -1220,11 +1614,51 @@ function addFigure(id, spec) {
 
 // ---------------------------------------------------------------- acts
 let current = null;
-const game = { index: -1, act: null, beat: 0, busy: true, free: false, started: false, seen: new Set() };
+// live: the beats a chapter's script is waiting on (any one of them will do).
+// more: things to do that a chapter's script laid out on the way (optional, like extras).
+const game = { index: -1, act: null, beat: 0, busy: true, free: false, started: false, seen: new Set(), live: [], more: [] };
 const store = {
-  get() { try { return JSON.parse(localStorage.getItem('cat25d') || '{}'); } catch { return {}; } },
-  set(v) { try { localStorage.setItem('cat25d', JSON.stringify(v)); } catch {} }
+  get() { try { return JSON.parse(localStorage.getItem('cat-journey-3d') || '{}'); } catch { return {}; } },
+  set(v) { try { localStorage.setItem('cat-journey-3d', JSON.stringify(v)); } catch {} }
 };
+// The album's own part of the save (pages filled, the tape, the 以后 page),
+// kept in the same record; the album calls store() whenever it changes.
+const albumSave = (() => {
+  const data = { ...(store.get().album || {}) };
+  data.store = () => { const { store: _, ...rest } = data; store.set({ ...store.get(), album: rest }); };
+  return data;
+})();
+
+// The album (album.js, from the 2D game): given at the end of chapter 1, and
+// in the HUD from then on.
+const albumVideo = document.createElement('video');
+albumVideo.playsInline = true;
+albumVideo.preload = 'auto';
+Object.assign(albumVideo.style, { position: 'fixed', zIndex: 60, display: 'none', background: '#000', borderRadius: '2px' });
+document.body.appendChild(albumVideo);
+const album = new Album(PAGES, {
+  sound: audio,
+  items: ITEMS,
+  hug: Array.from({ length: 6 }, (_, i) => `album/hug-${i}.webp`),
+  save: albumSave,
+  firstBack: FIRST_BACK,
+  video: albumVideo,
+  wait: (seconds) => pause(seconds),
+  auto: testMode && knob('auto')
+});
+album.say = (text, seconds) => caption(text, seconds ?? 2.6);
+let albumUp = false;
+function showAlbumButton() { $('albumBtn').classList.toggle('hide', !album.filled.size); }
+$('albumBtn').addEventListener('click', async () => {
+  if (albumUp || !game.started || (game.busy && !game.free) || album.busy) return;
+  albumUp = true;
+  const was = game.busy;
+  game.busy = true;
+  body.cancelGoal('album');
+  await album.open(album.at || 1);
+  game.busy = was;
+  albumUp = false;
+});
 
 // Only this act's painting and the next one stay loaded: three paintings of
 // two million splats each are too much for a phone.
@@ -1242,7 +1676,10 @@ function keepScenes(act) {
 }
 
 async function setupAct(act) {
+  // The cat's drawings this chapter uses (atlas groups, besides core); the rest are let go.
+  const drawings = cat.need?.(act.atlas ?? []);
   current = await loadScene(act.scene);
+  await drawings;
   for (const s of Object.values(loaded)) s.splat.visible = s === current;
   keepScenes(act);
   backdrop.setOccluder(current.pick.geometry);
@@ -1251,6 +1688,10 @@ async function setupAct(act) {
   scene.background = new THREE.Color(current.S.background ?? 0x1d1712);
   sun.position.set(...(current.S.sunFrom || [3, 4, -5]));
   body.place(current.world, current.S);
+  if (current.set && !current.nav && current.S.navStage) {
+    body.grow(STAGES[current.S.navStage]);
+    current.nav = new Nav(buildNav(body, current.world, current.S));
+  }
   body.nav = current.nav;
   body.pace = act.pace ?? 1;
   body.grow(STAGES[act.stage], act.catSize ?? STAGES[act.stage].size);
@@ -1289,17 +1730,56 @@ async function playAct(index) {
   game.beat = 0;
   game.busy = true;
   game.free = false;
+  game.live = [];
+  game.more = [];
+  runHold = null;
+  snowK = 1;
+  game.frameK = null;
+  clearWallShadows();
+  cam.lock = false;
+  $('storm').style.opacity = '';
+  for (const t of [...targets]) untarget(t);
+  things.clear();
   store.set({ ...store.get(), act: index });
   $('caption').classList.remove('show');
-  await card({ chapter: act.chapter, title: act.title, line: act.line }, { seconds: testMode ? 0.2 : 2.6, white: Boolean(act.cardWhite) });
-  await setupAct(act);
-  renderChapter();
-  // Each act opens on the whole painting before the camera finds the cat.
-  cam.overview = gameTime + (testMode ? 0 : 3.2);
-  await uncard();
+  setHint('');
+  // Films that come before the chapter's card (chapter 4's two cities).
+  if (act.before) await act.before(D);
+  if (act.scene) {
+    await card({ chapter: act.chapter, title: act.title, line: act.line }, { seconds: testMode ? 0.2 : act.cardSeconds ?? 2.6, white: Boolean(act.cardWhite) });
+    await setupAct(act);
+    renderChapter();
+    // Each act opens on the whole painting before the camera finds the cat.
+    cam.overview = gameTime + (testMode || act.script ? 0 : 3.2);
+    if (!act.holdCard) await uncard();
+  } else {
+    // A chapter with no place (the prologue): the dusk alone.
+    await card({}, { seconds: 0 });
+    $('chapter').textContent = act.chapter;
+  }
+  if (act.script) {
+    try {
+      await act.script(D);
+    } catch (e) {
+      console.error('这一章出了错', act.id, e);
+    }
+    return finishAct();
+  }
   game.busy = false;
   showBeat();
   if (act.enter) act.enter(D);
+}
+// The chapter is over: the next one, or (after the last of the story) the title again.
+async function finishAct() {
+  const act = game.act;
+  game.busy = true;
+  game.live = [];
+  if (act.outro) await act.outro(D);
+  const reached = Math.max(store.get().reached ?? 0, game.index + 1);
+  store.set({ ...store.get(), reached });
+  window.__chapterDone = act.id;
+  if (!act.last && game.index + 1 < ACTS.length) return playAct(game.index + 1);
+  ending();
 }
 
 function renderChapter() {
@@ -1307,7 +1787,7 @@ function renderChapter() {
   $('chapter').textContent = `${act.chapter} · ${act.title}`;
 }
 
-function beatNow() { return game.act?.beats[game.beat] || null; }
+function beatNow() { return game.live[0] || game.act?.beats?.[game.beat] || null; }
 function spotOf(b) { return typeof b.at === 'function' ? b.at(D) : b.at; }
 function showBeat() {
   const b = beatNow();
@@ -1319,13 +1799,17 @@ async function runBeat(b) {
   game.busy = true;
   body.cancelGoal('beat');
   setHint('');
-  const extra = !game.act.beats.includes(b);
+  // A beat the chapter's script waits on: the script goes on from here.
+  const live = game.live.includes(b);
+  if (live) game.live = [];
+  const extra = !live && !game.act.beats?.includes(b);
   if (b.face !== undefined) D.face(b.face);
   try {
-    await b.run(D);
+    await b.run?.(D);
   } catch (e) {
     console.error('这一段出了错', b.id, e);
   }
+  if (live) return b.resolve(b.id);
   if (pose?.kind === 'rest') idler.rose();
   pose = null;
   faceTo = null;
@@ -1343,9 +1827,7 @@ async function runBeat(b) {
     showBeat();
     return;
   }
-  if (game.act.outro) await game.act.outro(D);
-  if (game.index + 1 < ACTS.length) playAct(game.index + 1);
-  else ending();
+  finishAct();
 }
 
 function near(b) {
@@ -1356,9 +1838,10 @@ function near(b) {
 }
 function reachable() {
   if (game.busy) return null;
+  for (const l of game.live) if (near(l)) return l;
   const b = beatNow();
   if (near(b)) return b;
-  for (const x of game.act.extras || []) if (!game.seen.has(x.id) && near(x)) return x;
+  for (const x of [...(game.act.extras || []), ...game.more]) if (!game.seen.has(x.id) && near(x)) return x;
   return null;
 }
 function interact() {
@@ -1367,12 +1850,18 @@ function interact() {
   if (b) runBeat(b);
 }
 
+// After the last card: back to the title, which now offers the whole way again
+// and the home as it is now.
 function ending() {
   game.busy = true;
+  game.started = false;
   setHint('');
-  document.body.classList.add('remembering');
-  $('ending').classList.add('show');
-  audio.duck(true);
+  audio.music(null);
+  $('meow').classList.remove('show');
+  $('albumBtn').classList.add('hide');
+  $('start').textContent = '再来一次';
+  chapters();
+  $('title').classList.add('show');
 }
 
 // ---------------------------------------------------------------- input
@@ -1384,6 +1873,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if ((e.code === 'KeyE' || e.code === 'Enter') && keyTarget()) return;
   keys.add(e.code);
   if (e.code === 'Space') { e.preventDefault(); jumpKey(); }
   if (e.code === 'KeyE' || e.code === 'Enter') interact();
@@ -1425,9 +1915,12 @@ function keyWish() {
 // do what it does. A finger held on the cat makes it purr.
 const TAP_SLOP = 12, HOLD_MS = 450, MATCH_PX = 40, SNAP_PX = 70, LOOK_LEAD = 0.1;
 let press = null;
+// Chapter 5: holding the screen keeps the cat running on (a tap: a few strides).
+let runHold = null;
 canvas.addEventListener('pointerdown', (e) => {
   rouse();
   if (!e.isPrimary) return;
+  if (runHold) { runHold.held = true; runHold.at = performance.now(); return; }
   press = { x: e.clientX, y: e.clientY, id: e.pointerId, hold: 0, moved: false, purred: false };
   if (canPurr() && catAt(e.clientX, e.clientY)) {
     const p = press;
@@ -1441,6 +1934,11 @@ canvas.addEventListener('pointermove', (e) => {
   endPurr();
 });
 function release(e, tap) {
+  if (runHold) {
+    if (runHold.held && performance.now() - runHold.at < 260) runHold.burst = gameTime + 0.9;
+    runHold.held = false;
+    return;
+  }
   if (!press || e.pointerId !== press.id) return;
   const p = press;
   press = null;
@@ -1547,7 +2045,7 @@ function personAt(x, y) {
 // The things a tap can ask for: the beat now and the extras not yet tried.
 function tappable() {
   if (game.busy || !game.act) return [];
-  return [beatNow(), ...(game.act.extras || []).filter((x) => !game.seen.has(x.id))].filter((b) => b && !b.auto);
+  return [...new Set([...game.live, beatNow(), ...[...(game.act.extras || []), ...game.more].filter((x) => !game.seen.has(x.id))])].filter((b) => b && !b.auto);
 }
 const labelOf = (b) => (typeof b.label === 'function' ? b.label(D) : b.label);
 // What a tap asks for: the beat or extra of the person tapped, or whose spot,
@@ -1903,7 +2401,7 @@ function placeMarker() {
 // Small things worth a look shimmer once the cat comes close.
 const sparks = [];
 function placeSparks() {
-  const list = game.busy || memory ? [] : (game.act?.extras || []).filter((x) => !game.seen.has(x.id));
+  const list = game.busy || memory ? [] : [...(game.act?.extras || []), ...game.more].filter((x) => !game.seen.has(x.id));
   const u = current.S.unit ?? 1;
   let n = 0;
   for (const x of list) {
@@ -2007,6 +2505,8 @@ function behave(motion, dt, wish) {
 const clock = new THREE.Clock();
 function update(dt) {
   tickTime(dt);
+  updateTweens(dt);
+  updateWallShadows(dt);
   if (!body.world) return;
   if (growth) {
     growth.t += dt;
@@ -2018,7 +2518,8 @@ function update(dt) {
   if (light.fade !== undefined && gradeNow) applyLight(light.fade > 0 ? 1 - Math.exp(-dt * 3 / light.fade) : 1);
   if (figures.tintTo) figures.tint.lerp(figures.tintTo, 1 - Math.exp(-dt * 2));
 
-  const wish = (!game.busy || game.free) && !memory ? keyWish() : null;
+  let wish = (!game.busy || game.free) && !memory ? keyWish() : null;
+  if (runHold && (runHold.held || gameTime < runHold.burst || keys.has('ArrowRight') || keys.has('KeyD') || keys.has('Space'))) wish = runHold.dir.clone().multiplyScalar(body.runSpeed * runHold.slow);
   body.blockers = figures.blockers();
   let motion = {};
   if (body.mode === 'held' && held) {
@@ -2036,6 +2537,8 @@ function update(dt) {
     motion = body.update(dt, gameTime, wish, body.goal ? null : faceTo ?? turnToSee, faceTo === null);
   }
   poseHints(motion, dt);
+  // A gait the story asks for: creeping low, walking in the cold.
+  if (gaitNow) motion[gaitNow] = 1;
   behave(motion, dt, wish);
   followZones();
   motionNow = motion;
@@ -2107,6 +2610,8 @@ function update(dt) {
   updateWeather(dt);
   updateBubbles();
   updateMarks();
+  for (const t of targets) placeTarget(t);
+  if (peekAt) placePeek();
   restButton();
   placeMarker();
   placeSparks();
@@ -2163,7 +2668,7 @@ function wantLayers() {
 function draw() {
   spark.maxPixelRadius = splatCap();
   const moving = cam.from && cam.t < 1;
-  if (knob('live') || forceLive || !current || !cam.base || moving) {
+  if (knob('live') || forceLive || !current || !cam.base || moving || current.S.live) {
     if (current) current.splat.visible = !knob('nosplat');
     figures.frame(false);
     renderer.render(scene, camera);
@@ -2222,6 +2727,7 @@ renderer.setAnimationLoop((now) => {
   // Held upright, a phone shows the turn-me-sideways card and the game waits.
   if (phone && innerHeight > innerWidth) return;
   living?.update(dt, camera, blizzard?.active ? blizzard.windStrength : 0, catHolder, figures);
+  current?.set?.update?.(dt, gameTime);
   const t0 = performance.now();
   if (game.started) for (let i = 0; i < (testMode ? window.__speed ?? 1 : 1); i++) update(dt);
   updateFade(now, dt);
@@ -2247,9 +2753,13 @@ addEventListener('resize', () => {
 });
 
 // ---------------------------------------------------------------- start
+// A chapter opens once the story has reached it; the home as it is now (家)
+// once the story is over.
 function chapters() {
-  $('chapters').innerHTML = ACTS.map((a, i) => `<button data-i="${i}">${a.chapter}<small>${a.title}</small></button>`).join('');
-  $('chapters').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => begin(Number(b.dataset.i))));
+  // ?all opens every chapter (for looking at one without playing up to it).
+  const reached = testMode || knob('all') ? ACTS.length : store.get().reached ?? 0;
+  $('chapters').innerHTML = ACTS.map((a, i) => `<button data-i="${i}" ${i > reached ? 'disabled' : ''}>${a.chapter}<small>${a.title}</small></button>`).join('');
+  $('chapters').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { unlockVideo(); begin(Number(b.dataset.i)); }));
 }
 async function begin(index) {
   const unlocked = audio.unlock();
@@ -2266,18 +2776,19 @@ async function begin(index) {
   }
   game.started = true;
   $('meow').classList.add('show');
+  albumAt(index);
   clock.getDelta();
   await unlocked;
   playAct(index);
 }
-$('start').addEventListener('click', () => begin(first));
+$('start').addEventListener('click', () => { unlockVideo(); begin(first); });
 $('again').addEventListener('click', () => begin(0));
 chapters();
 // Warm the first scene while the title is up, then the rest in turn.
-// The prototype opens in the room (act 2) unless the link names another act.
-const first = clamp(Number(params.get('act') || 2) - 1, 0, ACTS.length - 1);
-// The title sits over the first painting.
-try { await setupAct(ACTS[first]); } catch (e) { console.warn('场景没有载入', e); }
+// The story opens on its prologue unless the link names another chapter.
+const first = clamp(Number(params.get('act') || 1) - 1, 0, ACTS.length - 1);
+// The title sits over the first chapter's painting (the prologue has none: the next one's).
+try { await setupAct(ACTS.slice(first).find((a) => a.scene)); } catch (e) { console.warn('场景没有载入', e); }
 $('loading').classList.add('done');
 $('title').classList.add('show');
 
@@ -2285,6 +2796,7 @@ if (testMode) {
   game.started = true;
   $('meow').classList.add('show');
   $('title').classList.remove('show');
+  albumAt(first);
   playAct(first);
 }
 

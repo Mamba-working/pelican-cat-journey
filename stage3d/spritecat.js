@@ -19,12 +19,12 @@ import * as THREE from 'three';
 // The strips each age draws with, by view. Young cats use the grown cat's.
 const SETS = {
   adult: {
-    side: { walk: 'walk', run: 'run', idle: 'idle', jump: 'jump', sit: 'sit', lick: 'lick', stretch: 'stretch', curl: 'curl', tap: 'tap' },
+    side: { walk: 'walk', run: 'run', idle: 'idle', jump: 'jump', sit: 'sit', lick: 'lick', stretch: 'stretch', curl: 'curl', tap: 'tap', lookup: 'lookup', shiver: 'shiver', collapse: 'collapse' },
     front: { walk: 'walk-front', run: 'walk-front', idle: 'idle-front' },
     back: { walk: 'walk-back', run: 'walk-back', idle: 'idle-back' }
   },
   kitten: {
-    side: { walk: 'kwalk', run: 'krun', idle: 'kidle', jump: 'kjump', sit: 'kidle', tap: 'kpaw', curl: 'kidle', lick: 'kidle', stretch: 'kidle' },
+    side: { walk: 'kwalk', run: 'krun', idle: 'kidle', jump: 'kjump', sit: 'kidle', tap: 'kpaw', curl: 'kidle', lick: 'kidle', stretch: 'kidle', crawl: 'kcrawl' },
     front: { walk: 'kwalk-front', run: 'kwalk-front', idle: 'kidle-front' },
     back: { walk: 'kwalk-back', run: 'kwalk-back', idle: 'kidle-back' }
   }
@@ -34,18 +34,24 @@ const SETS = {
 // are MAGI-2 videos of the same drawings (tools/video_to_anim.py). A pose found here is drawn
 // from the atlas; anything else still from the strips above.
 const ATLAS = {
-  side: { walk: 'walk12', run: 'run12', idle: 'idle8', sit: 'sitidle8', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12' },
-  front: { walk: 'walkfront12', run: 'walkfront12' },
-  back: { walk: 'walkback12', run: 'walkback12' }
+  side: { walk: 'walkv2', run: 'runv', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv' },
+  front: { walk: 'walkfrontv', run: 'runfrontv' },
+  back: { walk: 'walkbackv', run: 'walkbackv' }
 };
 // Which way an atlas drawing faces across the picture (1: right), when not right.
 const FACE = { walkfront12: -1 };
+// The kitten's own filmed actions (chapter 1), drawn as big as the grown cat's
+// in the atlas and made small by the body's size, as its strips are.
+const ATLAS_KITTEN = { side: { crawl: 'kcrawlv', tap: 'ktap2v' } };
 // Played once before a pose's loop when the cat was on its feet: sitting
 // down before sitting, or before washing (it washes sitting).
 const INTRO = { sit: 'sitdownv', lick: 'sitdownv' };
 const STANDING = new Set(['idle', 'walk', 'run']);
 // Ground covered by one cycle of a gait, in standing heights.
-const STRIDE = { walk12: 1.15, run12: 1.7, walkfront12: 1.15, walkback12: 1.15 };
+// The video gaits were measured: the walk by how fast a planted paw slides
+// back under the body (tools/video_to_anim.py --track --cycle; the clip's
+// stride), the run from its cycle at the game's running speed.
+const STRIDE = { walkv2: 0.37, runv: 1.84, walk12: 1.15, run12: 1.7, walkfront12: 0.45, walkback12: 0.45, walkfrontv: 0.84, walkbackv: 0.6, runfrontv: 1.45, shiverv: 0.8, kcrawlv: 0.4 };
 // A jump's three parts in its strip's frames (first and last of each).
 const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] }, jumpup12: { gather: [4, 8], air: [9, 19], land: [20, 22] } };
 // The standing cat is this tall in the model's own units (catlook.js HEIGHT),
@@ -54,7 +60,15 @@ const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gat
 const STAND = 0.7, MARGIN = 4;
 // The card reaches this far below the paws (model units), for a squash.
 const BELOW = 0.04;
-const GAITS = new Set(['walk', 'run']);
+const GAITS = new Set(['walk', 'run', 'crawl', 'shiver']);
+// The pace (speed over the cat's size) where the run takes over from the walk.
+// The filmed walk's own pace is about 0.28 and the run's about 2.1: switching
+// halfway between (by ratio) keeps either gait's legs within 2.8 times their
+// filmed rate. The kitten's drawn gaits are closer together.
+const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 1.2 };
+// Toward or away from the camera the walking drawings also serve the run; a
+// longer stride there keeps the legs from spinning (paws sliding in depth hardly show).
+const RUN_STRIDE = { walkfront12: 1.4, walkback12: 1.4, walkfrontv: 1.6, walkbackv: 2.0 };
 // The floor's shade on the paws (as the standees: how dark at the soles, how
 // much of the floor's colour, how high in model units) and the side light.
 const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.14;
@@ -98,12 +112,17 @@ const look = `
     float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     return texture2D(m, rect.xy + clamp(uv, 0.0, 1.0) * rect.zw, -0.15) * inside;
   }
+  // Cover of the drawing a little way off this pixel (model units), in the frame shown.
+  float coverAt(vec2 shift) {
+    vec2 w = vec2((vUv.x - 0.5) * card.x, vUv.y * card.y - card.z) + shift;
+    return take(mapA, rectA, vec2(w.x * fitA.x * fitA.w + offA.x, w.y * fitA.y + offA.y)).a;
+  }
   vec4 both() {
     vec4 a = take(mapA, rectA, at(fitA, offA)), b = take(mapB, rectB, at(fitB, offB));
     return mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), mixB);
   }`;
 const fragmentShader = `
-  uniform float opacity, soft, side, mirror, wrap;
+  uniform float opacity, soft, side, mirror, wrap, snow;
   uniform vec4 feet;
   uniform vec3 tint;
   uniform vec3 lift;
@@ -122,6 +141,18 @@ const fragmentShader = `
     float up = vUv.y * card.y - card.z;
     e *= mix(vec3(1.0), feet.rgb, 1.0 - smoothstep(0.0, feet.a, up));
     e *= 1.0 + side * (vUv.x * 2.0 - 1.0) * mirror;
+    if (snow > 0.001 && a > 0.5) {
+      // Snow settles on what faces up: fur with nothing just above it (the
+      // back, the head, the top of the tail), thicker as more falls, broken
+      // into clumps.
+      vec2 cell = floor(vec2(vUv.x * card.x, vUv.y * card.y) * 70.0);
+      float n = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+      float d = mix(0.01, 0.055, snow) * (0.55 + 0.7 * n);
+      float open = 1.0 - max(coverAt(vec2(0.0, d)), coverAt(vec2(0.012, d * 0.7)) * 0.7);
+      float lie = smoothstep(0.35, 0.85, open) * smoothstep(0.0, 0.25, snow);
+      vec3 white = vec3(0.9, 0.93, 0.99) * (0.86 + 0.14 * n);
+      e = mix(e, white, lie * 0.94);
+    }
     if (wrap > 0.0) {
       // Light wrap, over the cached painting: where the room behind is
       // bright its light spills over the outer pixel or two, screened.
@@ -168,24 +199,44 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }));
 
   // The atlas: pages of trimmed frames, each placed by its offset from the paws.
+  // The atlas: pages of trimmed frames, each placed by its offset from the
+  // paws, packed by group (tools/pack_atlas.py). The core group is loaded at
+  // once; a chapter asks for the others it uses (need) and the rest are let
+  // go, so a phone holds only a few pages at a time.
   const atlas = await fetch(base + 'atlas/cat.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  if (atlas) {
-    const pages = await Promise.all(atlas.pages.map(async (f) => {
-      const tex = await loader.loadAsync(base + 'atlas/' + f);
+  const pages = [], ready = new Set(), loading = new Map();
+  const groupPages = atlas?.groups ?? (atlas ? { core: atlas.pages.map((_, i) => i) } : {});
+  // The page size, known before a page loads (all are 2048 wide; a group's last may be shorter).
+  const pageSize = (i) => pages[i]?.image ? [pages[i].image.width, pages[i].image.height] : [2048, 2048];
+  async function loadGroup(g) {
+    if (ready.has(g)) return;
+    if (!loading.has(g)) loading.set(g, Promise.all((groupPages[g] || []).map(async (i) => {
+      const tex = await loader.loadAsync(base + 'atlas/' + atlas.pages[i]);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
-      return tex;
-    }));
+      pages[i] = tex;
+    })).then(() => { ready.add(g); loading.delete(g); }));
+    return loading.get(g);
+  }
+  function dropGroup(g) {
+    if (!ready.has(g)) return;
+    for (const i of groupPages[g] || []) { pages[i]?.dispose(); pages[i] = null; }
+    ready.delete(g);
+  }
+  if (atlas) {
+    await loadGroup('core');
     const k = STAND / atlas.unit;   // model units per atlas pixel
     for (const [name, a] of Object.entries(atlas.actions)) {
       const frames = a.frames.map(([page, x, y, w, h, ox, oy]) => {
-        const tex = pages[page], W = tex.image.width, H = tex.image.height;
         const fw = w * k, fh = h * k, x0 = ox * k, y0 = -(oy + h) * k;
-        return { tex, rect: [x / W, 1 - (y + h) / H, w / W, h / H], fw, fh, x0, y0, half: Math.max(Math.abs(x0), Math.abs(x0 + fw)), top: y0 + fh };
+        // The page's texture is read when the frame is shown (it may have been let go and loaded again).
+        return { page, px: [x, y, w, h], fw, fh, x0, y0, half: Math.max(Math.abs(x0), Math.abs(x0 + fw)), top: y0 + fh };
       });
-      strips[name] = { name, atlas: true, frames, n: frames.length, fps: a.fps, loop: a.loop, stride: STRIDE[name], face: FACE[name] ?? 1, jump: JUMP[name] };
+      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: STRIDE[name], face: FACE[name] ?? 1, jump: JUMP[name] };
     }
   }
+  // A drawing to use now: an atlas action only once its group is in.
+  const has = (name) => { const s = name && strips[name]; return s && (!s.atlas || ready.has(s.group)) ? s : null; };
 
   const P = figures.shared;
   const U = {
@@ -194,7 +245,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     fitA: { value: new THREE.Vector4() }, fitB: { value: new THREE.Vector4() },
     offA: { value: new THREE.Vector2() }, offB: { value: new THREE.Vector2() },
     card: { value: new THREE.Vector3() },
-    mixB: { value: 0 }, opacity: { value: 1 }, soft: { value: 0 }, pull: { value: 0 },
+    mixB: { value: 0 }, opacity: { value: 1 }, soft: { value: 0 }, pull: { value: 0 }, snow: { value: 0 },
     tint: { value: new THREE.Color(1, 1, 1) },
     feet: { value: new THREE.Vector4(1, 1, 1, FEET.reach) },
     side: { value: 0 }, mirror: { value: 1 },
@@ -216,7 +267,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   card.onBeforeRender = () => { U.soft.value = figures.cached ? 1 : 0; };
   const root = new THREE.Group();
   root.add(card);
-  root.userData.look = { snow: { value: 0 }, fur: new THREE.Color(), ground: null };
+  // The snow lying on the cat is the game's (catSnow), drawn by the card.
+  root.userData.look = { snow: U.snow, fur: new THREE.Color(), ground: null };
 
   // side: which way the body points across the screen, and so the drawing's
   // mirroring; squash: a landing's.
@@ -242,15 +294,18 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     if (Math.abs(across) > 0.1) st.side = Math.sign(across);
   }
 
-  function pick(motion) {
-    if (motion.act && strips[ATLAS.side[motion.act]]) return motion.act;
+  function pick(motion, age) {
+    if (motion.act && (has((age === 'kitten' ? ATLAS_KITTEN : ATLAS).side[motion.act]) || SETS[age === 'kitten' ? 'kitten' : 'adult'].side[motion.act])) return motion.act;
     if (motion.jump !== undefined) return 'jump';
     if ((motion.wiggle ?? 0) > 0.02) return 'gather';
     if ((motion.rest ?? 0) > 0.55 && motion.curl) return 'curl';
     if ((motion.reach ?? 0) > 0.3) return 'tap';
     if ((motion.rest ?? 0) > 0.3) return 'sit';
     const pace = motion.pace ?? 0;
-    if (pace > 0.05) return pace > 1.2 ? 'run' : 'walk';
+    // Creeping low (the timid kitten) and the cold walk are gaits of their own.
+    if (pace > 0.05 && motion.crawl) return 'crawl';
+    if (pace > 0.05 && motion.shiver) return 'shiver';
+    if (pace > 0.05) return pace > (RUN_PACE[age] ?? RUN_PACE.adult) ? 'run' : 'walk';
     const k = motion.idle?.kind;
     if (k === 'sit' || k === 'yawn') return 'sit';
     if (k === 'loaf') return 'curl';
@@ -259,7 +314,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }
 
   function stripFor(pose, age) {
-    const drawn = age !== 'kitten' && strips[ATLAS[st.view]?.[pose]];
+    const drawn = has((age === 'kitten' ? ATLAS_KITTEN : ATLAS)[st.view]?.[pose]);
     if (drawn) return drawn;
     const set = SETS[age === 'kitten' ? 'kitten' : 'adult'];
     const name = pose === 'gather' ? set.side.jump : set[st.view]?.[pose] ?? set.side[pose] ?? set.side.idle;
@@ -270,9 +325,9 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   function show(slot, s, frame, box) {
     const i = ((frame % s.n) + s.n) % s.n;
     if (s.atlas) {
-      const f = s.frames[i];
-      U['map' + slot].value = f.tex;
-      U['rect' + slot].value.set(...f.rect);
+      const f = s.frames[i], [W, H] = pageSize(f.page), [x, y, w, h] = f.px;
+      U['map' + slot].value = pages[f.page];
+      U['rect' + slot].value.set(x / W, 1 - (y + h) / H, w / W, h / H);
       U['fit' + slot].value.set(1 / f.fw, 1 / f.fh, 0, s.face);
       U['off' + slot].value.set(-f.x0 / f.fw, -f.y0 / f.fh);
       box.w = Math.max(box.w, 2 * f.half);
@@ -306,6 +361,12 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     root,
     sprite: true,
     shadow,
+    // The atlas groups a chapter uses (besides core): loaded now, the others let go.
+    async need(groups = []) {
+      const want = new Set(['core', ...groups]);
+      for (const g of [...ready]) if (!want.has(g)) dropGroup(g);
+      await Promise.all([...want].map(loadGroup));
+    },
     animate(dt, time, motion) {
       root.updateMatrixWorld(true);
       root.getWorldPosition(here);
@@ -314,10 +375,10 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       if (!st.last) st.last = here.clone();
       const moved = Math.hypot(here.x - st.last.x, here.z - st.last.z);
       st.last.copy(here);
-      const pose = pick(motion);
+      const pose = pick(motion, age);
       // A pose has only its side drawing; it still faces its own way.
       view(root.parent ? root.parent.rotation.y : 0, pose !== 'walk' && pose !== 'run' && pose !== 'idle');
-      if (pose !== st.pose) st.intro = STANDING.has(st.pose) && age !== 'kitten' ? strips[INTRO[pose]] ?? null : null;
+      if (pose !== st.pose) st.intro = STANDING.has(st.pose) && age !== 'kitten' ? has(INTRO[pose]) : null;
       // A new pose or view cuts straight to its drawing, as drawn animation
       // does; two drawings dissolving into each other read as a double exposure.
       let s = stripFor(pose, age);
@@ -345,11 +406,13 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       } else if (GAITS.has(pose) && s.stride) {
         // Distance over the drawn stride: the paws keep to the floor. Seen
         // from the side, only the way across the screen is drawn.
-        st.cycle += (moved * (st.view === 'side' ? Math.abs(st.across ?? 1) : 1)) / (s.stride * H);
+        const stride = (pose === 'run' && RUN_STRIDE[s.name]) || s.stride;
+        st.cycle += (moved * (st.view === 'side' ? Math.abs(st.across ?? 1) : 1)) / (stride * H);
         const p = st.cycle * s.n;
         f = Math.floor(p);
         u = p - f;
-      } else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
+      } else if (motion.frame != null && s.atlas) f = clamp(motion.frame, 0, s.n - 1);
+      else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
       else {
         const p = st.t * s.fps;
         f = Math.floor(p);
