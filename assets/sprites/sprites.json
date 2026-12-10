@@ -1,0 +1,154 @@
+{
+ "walk": {
+  "n": 8,
+  "fw": 375,
+  "fh": 249,
+  "fps": 10,
+  "loop": true,
+  "h": 240
+ },
+ "run": {
+  "n": 8,
+  "fw": 412,
+  "fh": 267,
+  "fps": 14,
+  "loop": true,
+  "h": 230
+ },
+ "idle": {
+  "n": 4,
+  "fw": 338,
+  "fh": 251,
+  "fps": 3,
+  "loop": true,
+  "h": 240
+ },
+ "sit": {
+  "n": 6,
+  "fw": 433,
+  "fh": 254,
+  "fps": 8,
+  "loop": false,
+  "h": 240
+ },
+ "lick": {
+  "n": 6,
+  "fw": 246,
+  "fh": 277,
+  "fps": 6,
+  "loop": true,
+  "h": 268
+ },
+ "stretch": {
+  "n": 6,
+  "fw": 388,
+  "fh": 274,
+  "fps": 6,
+  "loop": false,
+  "h": 240
+ },
+ "jump": {
+  "n": 8,
+  "fw": 433,
+  "fh": 342,
+  "fps": 12,
+  "loop": false,
+  "h": 240
+ },
+ "rub": {
+  "n": 6,
+  "fw": 331,
+  "fh": 317,
+  "fps": 7,
+  "loop": true,
+  "h": 300
+ },
+ "lookup": {
+  "n": 4,
+  "fw": 350,
+  "fh": 271,
+  "fps": 4,
+  "loop": false,
+  "h": 240
+ },
+ "curl": {
+  "n": 3,
+  "fw": 287,
+  "fh": 171,
+  "fps": 2,
+  "loop": true,
+  "h": 150
+ },
+ "shiver": {
+  "n": 6,
+  "fw": 364,
+  "fh": 237,
+  "fps": 8,
+  "loop": true,
+  "h": 228
+ },
+ "collapse": {
+  "n": 6,
+  "fw": 372,
+  "fh": 249,
+  "fps": 4,
+  "loop": false,
+  "h": 236
+ },
+ "tap": {
+  "n": 6,
+  "fw": 266,
+  "fh": 276,
+  "fps": 9,
+  "loop": false,
+  "h": 268
+ },
+ "kwalk": {
+  "n": 8,
+  "fw": 276,
+  "fh": 210,
+  "fps": 11,
+  "loop": true,
+  "h": 200
+ },
+ "kidle": {
+  "n": 4,
+  "fw": 249,
+  "fh": 213,
+  "fps": 3,
+  "loop": true,
+  "h": 200
+ },
+ "kpaw": {
+  "n": 6,
+  "fw": 217,
+  "fh": 235,
+  "fps": 7,
+  "loop": false,
+  "h": 226
+ },
+ "kjump": {
+  "n": 6,
+  "fw": 332,
+  "fh": 369,
+  "fps": 11,
+  "loop": false,
+  "h": 200
+ },
+ "kcrawl": {
+  "n": 6,
+  "fw": 345,
+  "fh": 162,
+  "fps": 6,
+  "loop": true,
+  "h": 150
+ },
+ "hand": {
+  "n": 4,
+  "fw": 680,
+  "fh": 309,
+  "fps": 6,
+  "loop": false,
+  "h": 300
+ }
+}
