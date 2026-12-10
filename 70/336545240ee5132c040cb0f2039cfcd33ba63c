@@ -1,0 +1,19 @@
+stage3d/spritecat.js
+  s_ffec89ee30eca3::t_e7fabb2f483a94 132-133,137-140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "70336545240ee5132c040cb0f2039cfcd33ba63c",
+  "prompts": {},
+  "sessions": {
+    "s_ffec89ee30eca3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "673309b7-3f0b-4821-8c25-969319e586ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
