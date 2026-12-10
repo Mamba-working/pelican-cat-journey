@@ -130,7 +130,7 @@ async function chapter1(G) {
   G.scene('cattery');
   G.music('bach');
   G.cat.age = 'kitten';
-  G.place('top', 470, 1);
+  G.place('mid', 1180, 1);
   G.cat.rest = 'idle';
   const sister = G.sister('mid', 1480);
   G.quiet(true);
@@ -138,7 +138,7 @@ async function chapter1(G) {
   await G.card('第一章', '笼门后', '方笼一格一格地叠着。妹妹扒着笼门，哥哥躲在后面。');
   G.quiet(false);
   G.chapter('第一章 · 笼门后');
-  G.hint('去找妹妹');
+  G.hint('妹妹在右边亮光那里，点一下那儿走过去');
   G.mark(1480, 380);
   await G.reach('mid', 1480, 90);
   G.mark(null);
