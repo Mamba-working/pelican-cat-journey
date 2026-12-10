@@ -57,7 +57,8 @@ async function boot() {
   album.say = (t) => say(t, 2.6);
   album.auto = AUTO;
   // Album images and clips load in the background.
-  PAGES.forEach((p) => { if (p.photo) loadImage(p.photo); if (p.pop) loadImage(p.pop); });
+  PAGES.forEach((p) => { if (p.photo) loadImage(p.photo); if (p.pop) loadImage(p.pop); p.stills?.forEach(loadImage); });
+  hugFrames.forEach(loadImage);
   $('loading').textContent = '';
   titleScreen();
   requestAnimationFrame(loop);
