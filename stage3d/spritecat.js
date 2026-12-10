@@ -30,10 +30,11 @@ const SETS = {
   }
 };
 // The high-frame drawings of the grown cat (tools/anim_pipeline.py +
-// tools/pack_atlas.py, sprites/atlas/), by view. A pose found here is drawn
+// tools/pack_atlas.py, sprites/atlas/), by view. Stretching and sitting down
+// are MAGI-2 videos of the same drawings (tools/video_to_anim.py). A pose found here is drawn
 // from the atlas; anything else still from the strips above.
 const ATLAS = {
-  side: { walk: 'walk12', run: 'run12', idle: 'idle8', sit: 'sitidle8', lick: 'groom12', curl: 'sleep8', stretch: 'stretch10', eat: 'eat8', drink: 'drink8', dig: 'dig16', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12' },
+  side: { walk: 'walk12', run: 'run12', idle: 'idle8', sit: 'sitidle8', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eat8', drink: 'drink8', dig: 'dig16', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12' },
   front: { walk: 'walkfront12', run: 'walkfront12' },
   back: { walk: 'walkback12', run: 'walkback12' }
 };
@@ -41,7 +42,7 @@ const ATLAS = {
 const FACE = { walkfront12: -1 };
 // Played once before a pose's loop when the cat was on its feet: sitting
 // down before sitting, or before washing (it washes sitting).
-const INTRO = { sit: 'sitdown10', lick: 'sitdown10' };
+const INTRO = { sit: 'sitdownv', lick: 'sitdownv' };
 const STANDING = new Set(['idle', 'walk', 'run']);
 // Ground covered by one cycle of a gait, in standing heights.
 const STRIDE = { walk12: 1.15, run12: 1.7, walkfront12: 1.15, walkback12: 1.15 };
@@ -272,6 +273,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       U['off' + slot].value.set(-f.x0 / f.fw, -f.y0 / f.fh);
       box.w = Math.max(box.w, 2 * f.half);
       box.h = Math.max(box.h, f.top);
+      box.lo = Math.min(box.lo, f.y0);
       return;
     }
     U['map' + slot].value = s.tex;
@@ -351,7 +353,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
         u = s.blend ? clamp((p - f - 1) * (1 / (s.fps * DISSOLVE)) + 1, 0, 1) : 0;
       }
       st.frame = f;
-      const box = { w: 0, h: 0 };
+      const box = { w: 0, h: 0, lo: 0 };
       show('A', s, f, box);
       // A gait steps from drawing to drawing; a slow loop dissolves.
       show('B', s, f + 1, box);
@@ -360,8 +362,10 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       // card squeezed through its middle reads as a sheet of paper.
       st.squash *= Math.exp(-11 * dt);
       const sq = st.squash;
-      U.card.value.set(box.w, box.h + BELOW, BELOW);
-      card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + BELOW) * (1 - 0.1 * sq), 1);
+      // Below the paws as far as the drawing goes (a tail swept toward the camera).
+      const below = Math.max(BELOW, -box.lo);
+      U.card.value.set(box.w, box.h + below, below);
+      card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + below) * (1 - 0.1 * sq), 1);
       U.mirror.value = st.side;
       // Seen from the front or the back, the drawing's lowest paws are the
       // near pair, half a body toward the camera from the middle: the card
@@ -384,7 +388,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       shadow.length = box.w * scale * (side ? 0.95 : 1.1);
       shadow.depth = H * (side ? 1.1 : 1.5);
       card.position.copy(root.worldToLocal(tmp));
-      card.position.y -= BELOW;
+      card.position.y -= below;
       // The room's light where it stands, looked up now and then and eased toward.
       if (time - st.litAt > 0.2) {
         const toward = tmp.copy(cam).sub(here).setY(0).normalize();
