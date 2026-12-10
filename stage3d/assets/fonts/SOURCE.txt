@@ -1,0 +1,3 @@
+wenkai.woff2: LXGW WenKai (霞鹜文楷) Medium v1.530 by LXGW, SIL Open Font License 1.1 (OFL.txt).
+Source: https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKai-Medium.ttf
+Cut to the characters the game shows by tools/subset-font.py (WOFF2, unhinted); run it again after changing any text.

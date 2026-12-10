@@ -1,0 +1,354 @@
+// A hand-drawn cat on the 3D stage. The 2D game's frame strips are drawn on a
+// card that stands upright on the cat's spot and turns to the camera: the
+// scene's perspective sizes it, a depth copy of it lets furniture in front
+// hide it, the game's own contact shadow lies under it, and it takes the
+// room's light the way the painted standees of Wu and Lin do (the floor's
+// shade on its feet, the brighter side of the room on its near flank, the
+// room's light round its outline). It answers to the same calls as the Tripo
+// cat (root, animate), so the six-act game drives it unchanged.
+//
+// Which drawing shows:
+// - the view: the way the body points against the camera picks the side,
+//   three-quarter front or three-quarter back strips; mirroring squeezes the
+//   card through its middle instead of flipping at once;
+// - a gait advances by the ground covered, so the paws stay put at any pace;
+// - a jump's drawings follow the jump's own phase (gather, flight, landing);
+// - between two drawings (a change of pose or view, a slow loop) a short blend.
+import * as THREE from 'three';
+
+// The strips each age draws with, by view. Young cats use the grown cat's.
+const SETS = {
+  adult: {
+    side: { walk: 'walk', run: 'run', idle: 'idle', jump: 'jump', sit: 'sit', lick: 'lick', stretch: 'stretch', curl: 'curl', tap: 'tap' },
+    front: { walk: 'walk-front', run: 'walk-front', idle: 'idle-front' },
+    back: { walk: 'walk-back', run: 'walk-back', idle: 'idle-back' }
+  },
+  kitten: {
+    side: { walk: 'kwalk', run: 'krun', idle: 'kidle', jump: 'kjump', sit: 'kidle', tap: 'kpaw', curl: 'kidle', lick: 'kidle', stretch: 'kidle' },
+    front: { walk: 'kwalk-front', run: 'kwalk-front', idle: 'kidle-front' },
+    back: { walk: 'kwalk-back', run: 'kwalk-back', idle: 'kidle-back' }
+  }
+};
+// A jump's three parts in its strip's frames (first and last of each).
+const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] } };
+// The standing cat is this tall in the model's own units (catlook.js HEIGHT),
+// and a strip's "h" is that height in its pixels; under the ground line every
+// frame keeps this many pixels of margin (tools/sprites.py).
+const STAND = 0.7, MARGIN = 4;
+// The card reaches this far below the paws (model units), for a squash.
+const BELOW = 0.04;
+const GAITS = new Set(['walk', 'run']);
+// The floor's shade on the paws (as the standees: how dark at the soles, how
+// much of the floor's colour, how high in model units) and the side light.
+const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.08;
+// The room's light on the whole cat, from the floor round it: brighter in the
+// sun, darker in the shade, a little of its colour.
+const ROOM = { colour: 0.35, lo: 0.72, hi: 1.02 };
+// A slow loop holds each drawing and dissolves into the next over its last
+// moments (seconds); a change of pose or view dissolves as quickly.
+const DISSOLVE = 0.12;
+const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+const clamp = THREE.MathUtils.clamp;
+
+// The depth the card is drawn at is pulled toward the camera along each
+// pixel's own ray (the picture does not move): by about half a body, so the
+// near flank of a real cat would be there, and a bump of the coarse
+// collision floor never cuts the paws.
+const vertexShader = `
+  uniform float pull;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec4 v = modelViewMatrix * vec4(position, 1.0);
+    v.xyz *= max(0.0, 1.0 - pull / length(v.xyz));
+    gl_Position = projectionMatrix * v;
+  }`;
+// Where a point of the card (model units from the paws) falls in a strip's
+// frame: fit = (1 / frame width, 1 / frame height, ground v, mirror).
+const look = `
+  uniform sampler2D mapA, mapB;
+  uniform vec4 rectA, rectB, fitA, fitB;
+  uniform vec3 card;
+  uniform float mixB;
+  varying vec2 vUv;
+  vec2 at(vec4 fit) {
+    vec2 w = vec2((vUv.x - 0.5) * card.x, vUv.y * card.y - card.z);
+    return vec2(0.5 + w.x * fit.x * fit.w, w.y * fit.y + fit.z);
+  }
+  vec4 take(sampler2D m, vec4 rect, vec2 uv) {
+    float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+    return texture2D(m, rect.xy + clamp(uv, 0.0, 1.0) * rect.zw, -0.5) * inside;
+  }
+  vec4 both() {
+    vec4 a = take(mapA, rectA, at(fitA)), b = take(mapB, rectB, at(fitB));
+    return mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), mixB);
+  }`;
+const fragmentShader = `
+  uniform float opacity, soft, side, mirror, wrap;
+  uniform vec4 feet;
+  uniform vec3 tint;
+  uniform sampler2D paint;
+  uniform mat3 M;
+  uniform vec2 cur, base, buf;
+  ${look}
+  void main() {
+    vec4 c = both();
+    float a = c.a;
+    vec3 e = linearToOutputTexel(vec4(c.rgb / max(a, 1e-4) * tint, 1.0)).rgb;
+    // The paws stand in the floor's shade, in its colour; the brighter side
+    // of the room lights the near flank.
+    float up = vUv.y * card.y - card.z;
+    e *= mix(vec3(1.0), feet.rgb, 1.0 - smoothstep(0.0, feet.a, up));
+    e *= 1.0 + side * (vUv.x * 2.0 - 1.0) * mirror;
+    if (wrap > 0.0) {
+      // Light wrap, over the cached painting: where the room behind is
+      // bright its light spills over the outer pixel or two, screened.
+      vec3 r = M * vec3((gl_FragCoord.xy / buf * 2.0 - 1.0) * cur, -1.0);
+      vec2 uv = (r.xy / -r.z) / base * 0.5 + 0.5;
+      float rim = smoothstep(0.95, 0.4, a) * wrap;
+      vec3 room = textureLod(paint, uv, 4.0).rgb;
+      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.6 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
+    }
+    // Over the cached painting the edge blends; in a live frame the splats
+    // behind are drawn after the cat, so the edge is cut at half cover.
+    if (soft < 0.5 ? a < 0.5 : a < 0.004) discard;
+    a = (soft < 0.5 ? 1.0 : a) * opacity;
+    gl_FragColor = vec4(e * a, a);
+  }`;
+const depthShader = `
+  ${look}
+  void main() {
+    if (both().a < 0.5) discard;
+    gl_FragColor = vec4(0.0);
+  }`;
+
+export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figures }) {
+  const meta = await (await fetch(base + 'sprites.json')).json();
+  const loader = new THREE.TextureLoader();
+  const strips = {};
+  const wanted = new Set(Object.values(SETS).flatMap((s) => Object.values(s).flatMap((v) => Object.values(v))));
+  await Promise.all([...wanted].filter((n) => meta[n]).map(async (name) => {
+    const tex = await loader.loadAsync(`${base}${name}.webp`);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const m = meta[name];
+    // Card size of a frame in model units, from the strip's standing height.
+    const hh = STAND * (m.fh / m.h);
+    strips[name] = { name, tex, ...m, face: m.face ?? 1, hh, ww: hh * (m.fw / m.fh), jump: JUMP[name] };
+  }));
+
+  const P = figures.shared;
+  const U = {
+    mapA: { value: null }, mapB: { value: null },
+    rectA: { value: new THREE.Vector4() }, rectB: { value: new THREE.Vector4() },
+    fitA: { value: new THREE.Vector4() }, fitB: { value: new THREE.Vector4() },
+    card: { value: new THREE.Vector3() },
+    mixB: { value: 0 }, opacity: { value: 1 }, soft: { value: 0 }, pull: { value: 0 },
+    tint: { value: new THREE.Color(1, 1, 1) },
+    feet: { value: new THREE.Vector4(1, 1, 1, FEET.reach) },
+    side: { value: 0 }, mirror: { value: 1 },
+    // The backdrop's painting and its remap, lent through the standees.
+    paint: P.paint, M: P.M, cur: P.cur, base: P.base, buf: P.buf, wrap: P.wrap
+  };
+  const geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  // Marks its pixels in the stencil, so the floor's shadow stays off the paws (catlook.js OFF_CAT).
+  const mark = { stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp };
+  const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader, transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, ...mark });
+  const depthMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader: depthShader, colorWrite: false, side: THREE.DoubleSide });
+  const card = new THREE.Mesh(geo, mat);
+  const depth = new THREE.Mesh(geo, depthMat);
+  // Before the splats in a live frame, like the standees, so the painting in front covers it.
+  card.renderOrder = depth.renderOrder = -1;
+  card.frustumCulled = depth.frustumCulled = false;
+  card.add(depth);
+  // The edge blends only over the cached painting (known as the frame is drawn).
+  card.onBeforeRender = () => { U.soft.value = figures.cached ? 1 : 0; };
+  const root = new THREE.Group();
+  root.add(card);
+  root.userData.look = { snow: { value: 0 }, fur: new THREE.Color(), ground: null };
+
+  // side: which way the body points across the screen; turn: the card's
+  // mirroring, eased through zero toward it; squash: a landing's.
+  const st = { view: 'side', side: 1, turn: 1, pose: 'idle', strip: null, frame: 0, t: 0, cycle: 0, last: null, fade: null, squash: 0, wasAir: false, litAt: -1 };
+  const here = new THREE.Vector3(), cam = new THREE.Vector3(), tmp = new THREE.Vector3();
+  const qParent = new THREE.Quaternion(), qYaw = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
+  const probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color() };
+  const feetTo = new THREE.Vector3(1, 1, 1), room = new THREE.Color(1, 1, 1), roomTo = new THREE.Color(1, 1, 1);
+  let sideTo = 0;
+
+  // Which way the body points, seen from the camera: along the line of sight
+  // (back or front) or across it, and to which side of the screen. Between
+  // the bands the last view holds, so it does not flicker.
+  function view(heading, posed) {
+    const dx = here.x - cam.x, dz = here.z - cam.z, d = Math.hypot(dx, dz) || 1;
+    const fx = -Math.sin(heading), fz = -Math.cos(heading);
+    const away = (fx * dx + fz * dz) / d, across = (fx * -dz + fz * dx) / d;
+    st.away = away;
+    st.across = across;
+    if (posed || Math.abs(away) < 0.42) st.view = 'side';
+    else if (away > 0.6) st.view = 'back';
+    else if (away < -0.6) st.view = 'front';
+    if (Math.abs(across) > 0.1) st.side = Math.sign(across);
+  }
+
+  function pick(motion) {
+    if (motion.jump !== undefined) return 'jump';
+    if ((motion.wiggle ?? 0) > 0.02) return 'gather';
+    if ((motion.rest ?? 0) > 0.55 && motion.curl) return 'curl';
+    if ((motion.reach ?? 0) > 0.3) return 'tap';
+    if ((motion.rest ?? 0) > 0.3) return 'sit';
+    const pace = motion.pace ?? 0;
+    if (pace > 0.05) return pace > 1.2 ? 'run' : 'walk';
+    const k = motion.idle?.kind;
+    if (k === 'sit' || k === 'yawn') return 'sit';
+    if (k === 'loaf') return 'curl';
+    if (k === 'lick' || k === 'stretch') return k;
+    return 'idle';
+  }
+
+  function stripFor(pose, age) {
+    const set = SETS[age === 'kitten' ? 'kitten' : 'adult'];
+    const name = pose === 'gather' ? set.side.jump : set[st.view]?.[pose] ?? set.side[pose] ?? set.side.idle;
+    return strips[name] || strips[set.side.idle];
+  }
+
+  // A frame of a strip into one of the shader's two slots; the card grows to hold it.
+  function show(slot, s, frame, box) {
+    U['map' + slot].value = s.tex;
+    U['rect' + slot].value.set((((frame % s.n) + s.n) % s.n) / s.n, 0, 1 / s.n, 1);
+    U['fit' + slot].value.set(1 / s.ww, 1 / s.hh, MARGIN / s.fh, s.face);
+    box.w = Math.max(box.w, s.ww);
+    box.h = Math.max(box.h, s.hh);
+  }
+
+  // The jump strip's frame for a phase of the body's jump (catmove.js: 0 to
+  // 1.25; in the air from 0.3 to 0.92; landing from 0.86).
+  function jumpFrame(s, phase) {
+    const J = s.jump || { gather: [0, 0], air: [1, Math.max(1, s.n - 2)], land: [s.n - 1, s.n - 1] };
+    const span = ([a, b], u) => a + Math.min(b - a + 0.999, clamp(u, 0, 1) * (b - a + 1));
+    if (phase < 0.3) return span(J.gather, phase / 0.3);
+    if (phase < 0.9) return span(J.air, (phase - 0.3) / 0.6);
+    return span(J.land, (phase - 0.9) / 0.35);
+  }
+
+  // The contact shadow the game lays under the drawing: its middle, the
+  // camera's bearing, its length across the picture and its depth.
+  const shadow = { x: 0, z: 0, yaw: 0, length: 0, depth: 0 };
+
+  return {
+    root,
+    sprite: true,
+    shadow,
+    animate(dt, time, motion) {
+      root.updateMatrixWorld(true);
+      root.getWorldPosition(here);
+      camera.getWorldPosition(cam);
+      const age = motion.age ?? 'adult';
+      if (!st.last) st.last = here.clone();
+      const moved = Math.hypot(here.x - st.last.x, here.z - st.last.z);
+      st.last.copy(here);
+      const pose = pick(motion);
+      // A pose has only its side drawing; it still faces its own way.
+      view(root.parent ? root.parent.rotation.y : 0, pose !== 'walk' && pose !== 'run' && pose !== 'idle');
+      const s = stripFor(pose, age);
+      if (st.strip && s !== st.strip) st.fade = { strip: st.strip, frame: st.frame, t: 0, dur: pose === 'jump' || st.pose === 'jump' ? 0.07 : DISSOLVE };
+      if (s !== st.strip || pose !== st.pose) {
+        st.t = 0;
+        if (!GAITS.has(pose)) st.cycle = 0;
+      }
+      st.strip = s;
+      st.pose = pose;
+      st.t += dt;
+      const scale = root.getWorldScale(tmp).y, H = STAND * scale;
+      let f = 0, u = 0;
+      if (pose === 'jump') {
+        const air = motion.jump > 0.3 && motion.jump < 0.9;
+        if (st.wasAir && !air && motion.jump >= 0.9) st.squash = 1;
+        st.wasAir = air;
+        // Drawing by drawing, as hand-drawn animation steps.
+        f = Math.floor(jumpFrame(s, motion.jump));
+      } else if (pose === 'gather') {
+        f = s.jump?.gather[1] ?? 0;
+      } else if (GAITS.has(pose) && s.stride) {
+        // Distance over the drawn stride: the paws keep to the floor. Seen
+        // from the side, only the way across the screen is drawn.
+        st.cycle += (moved * (st.view === 'side' ? Math.abs(st.across ?? 1) : 1)) / (s.stride * H);
+        const p = st.cycle * s.n;
+        f = Math.floor(p);
+        u = p - f;
+      } else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
+      else {
+        const p = st.t * s.fps;
+        f = Math.floor(p);
+        // Held, then dissolving into the next drawing over its last moments.
+        u = s.blend ? clamp((p - f - 1) * (1 / (s.fps * DISSOLVE)) + 1, 0, 1) : 0;
+      }
+      st.frame = f;
+      const box = { w: 0, h: 0 };
+      show('A', s, f, box);
+      if (st.fade) {
+        st.fade.t += dt;
+        const k = Math.min(1, st.fade.t / st.fade.dur);
+        show('B', st.fade.strip, st.fade.frame, box);
+        U.mixB.value = 1 - k * k * (3 - 2 * k);
+        if (k >= 1) st.fade = null;
+      } else {
+        // A gait steps from drawing to drawing; a slow loop dissolves.
+        show('B', s, f + 1, box);
+        U.mixB.value = GAITS.has(pose) ? 0 : u;
+      }
+      // Turning round squeezes the card through its middle.
+      st.turn += clamp(st.side - st.turn, -dt / 0.09, dt / 0.09);
+      st.squash *= Math.exp(-11 * dt);
+      const sq = st.squash;
+      U.card.value.set(box.w, box.h + BELOW, BELOW);
+      card.scale.set(box.w * st.turn * (1 + 0.08 * sq), (box.h + BELOW) * (1 - 0.1 * sq), 1);
+      U.mirror.value = Math.sign(st.turn) || 1;
+      // Seen from the front or the back, the drawing's lowest paws are the
+      // near pair, half a body toward the camera from the middle: the card
+      // stands there. Seen from the side, the near flank is a half body's
+      // width toward the camera: the depth is pulled that far.
+      const end = st.view === 'side' ? 0 : 0.44 * H * Math.min(1, Math.abs(st.away ?? 0));
+      U.pull.value = (st.view === 'side' ? 0.3 : 0.1) * H;
+      // Upright, facing the camera; the root turns with the body, the card does not.
+      const yaw = Math.atan2(cam.x - here.x, cam.z - here.z);
+      qYaw.setFromAxisAngle(yAxis, yaw);
+      root.getWorldQuaternion(qParent);
+      card.quaternion.copy(qParent.invert().multiply(qYaw));
+      // Gathering for a jump, the hindquarters shimmy side to side.
+      const wiggle = pose === 'gather' ? Math.sin(time * 26) * 0.012 * scale * (motion.wiggle ?? 0) : 0;
+      tmp.set(Math.cos(yaw) * wiggle + Math.sin(yaw) * end, 0, -Math.sin(yaw) * wiggle + Math.cos(yaw) * end).add(here);
+      const side = st.view === 'side';
+      shadow.x = here.x + Math.sin(yaw) * end * 0.5;
+      shadow.z = here.z + Math.cos(yaw) * end * 0.5;
+      shadow.yaw = yaw;
+      shadow.length = box.w * scale * (side ? 0.95 : 1.1);
+      shadow.depth = H * (side ? 1.1 : 1.5);
+      card.position.copy(root.worldToLocal(tmp));
+      card.position.y -= BELOW;
+      // The room's light where it stands, looked up now and then and eased toward.
+      if (time - st.litAt > 0.2) {
+        const toward = tmp.copy(cam).sub(here).setY(0).normalize();
+        if (backdrop.lightAt(here.clone().addScaledVector(toward, 0.1 * H), probe.floor)) {
+          st.litAt = time;
+          const right = new THREE.Vector3(toward.z, 0, -toward.x);
+          const mid = here.clone().setY(here.y + 0.5 * H);
+          backdrop.lightAt(mid.clone().addScaledVector(right, -0.9 * H), probe.left);
+          backdrop.lightAt(mid.clone().addScaledVector(right, 0.9 * H), probe.right);
+          const l = lum(probe.left), r = lum(probe.right), g = Math.max(lum(probe.floor), 0.04);
+          sideTo = SIDE * clamp((3 * (r - l)) / Math.max(r + l, 0.1), -1, 1);
+          feetTo.set(...['r', 'g', 'b'].map((c) => FEET.dark * (1 + FEET.colour * (clamp(probe.floor[c] / g, 0.5, 1.8) - 1))));
+          const bright = clamp(0.6 + 0.6 * g, ROOM.lo, ROOM.hi);
+          roomTo.setRGB(...['r', 'g', 'b'].map((c) => bright * (1 + ROOM.colour * (clamp(probe.floor[c] / g, 0.6, 1.6) - 1))));
+        }
+      }
+      const k = 1 - Math.exp(-3 * dt);
+      U.side.value += (sideTo - U.side.value) * k;
+      U.feet.value.x += (feetTo.x - U.feet.value.x) * k;
+      U.feet.value.y += (feetTo.y - U.feet.value.y) * k;
+      U.feet.value.z += (feetTo.z - U.feet.value.z) * k;
+      room.lerp(roomTo, k);
+      U.tint.value.copy(figures.tint).multiply(room);
+    }
+  };
+}

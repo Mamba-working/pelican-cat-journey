@@ -1,0 +1,52 @@
+[
+  {
+    "id": "wu-desk",
+    "file": "wu-desk.png",
+    "w": 661,
+    "h": 745,
+    "clip": "whole-unanswered-door.mp4",
+    "time": 1.2,
+    "facing": "back",
+    "note": "Wu seen from behind, three-quarter back, black hair, thin metal glasses arm visible, off-white hoodie, both hands raised to keyboard. Flaws: the chair is NOT included (Vision treats it as background), and the bottom edge is a curved cut where the chair/desk hid his body; no legs or shoes. Slight blue rim light on hair from the monitor."
+  },
+  {
+    "id": "lin-stand",
+    "file": "lin-stand.png",
+    "w": 221,
+    "h": 621,
+    "clip": "whole-unanswered-door.mp4",
+    "time": 1.2,
+    "facing": "left",
+    "note": "Lin standing full body, green knit hat with curled ears, glasses, grey-brown zip hoodie, black wide pants, arms down, facing left. Flaws: she is in grey socks indoors, not shoes; faint dark halo on hair edges over dark backgrounds."
+  },
+  {
+    "id": "lin-sleep",
+    "file": "lin-sleep.png",
+    "w": 601,
+    "h": 560,
+    "clip": "v09-H.mp4",
+    "time": 0.3,
+    "facing": "front",
+    "note": "Lin lying on her side seen from above, eyes closed, hands pressed together under her cheek, long black hair, grey-blue fleece pyjama top with strawberries. Isolated from Wu with a crop. Flaws: pyjamas, no hat or hoodie (matches the sleep scenes, not the day outfit); lower edge is a curved cut where the blanket covers her; she smiles slightly, so it reads as pretending to sleep."
+  },
+  {
+    "id": "lin-sleep-pillow",
+    "file": "lin-sleep-pillow.png",
+    "w": 1266,
+    "h": 900,
+    "clip": "whole-false-sleep.mp4",
+    "time": 0.3,
+    "facing": "front",
+    "note": "Alternative: Lin lying head on pillow, eyes closed, side-on close-up, grey top with strawberries, pink blanket kept. Flaws: close-up of head and shoulders only, not a body pose; pale pillow remnants along the left hair edge; blanket cut at frame bottom."
+  },
+  {
+    "id": "wu-lying",
+    "file": "wu-lying.png",
+    "w": 1163,
+    "h": 664,
+    "clip": "v10-A.mp4",
+    "time": 0.2,
+    "facing": "front",
+    "note": "Wu lying in bed under a dark duvet, face up and turned slightly right, black hair, Doraemon print on the white hoodie visible at the chest. Whole bed, bag, charger and grey cat are included because Vision treats the bed as one instance. Flaws: NOT back to camera (no clip shows that); bed and cat come with him; could be trimmed or masked later."
+  }
+]
