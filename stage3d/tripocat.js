@@ -446,6 +446,8 @@ export function previewMotion(spec, time, root, m) {
   if (on.has('crouch')) m.rest = 0.38;
   if (on.has('wiggle')) m.wiggle = ss(0, 0.6, time % 4) * (1 - ss(2.8, 3.2, time % 4));
   if (on.has('purr')) m.purr = 1;
+  // The drawn cat's own actions (spritecat.js ATLAS).
+  for (const act of ['eat', 'drink', 'dig', 'knead']) if (on.has(act)) m.act = act;
   if (on.has('turn')) { m.pace = 0.8; m.turn = 2.8 * Math.sin(time * 1.2); }
   if (on.has('run')) m.pace = 1.8;
   if (on.has('look')) m.look = root.localToWorld(new T.Vector3(1.1 * Math.sin(time * 0.8), 0.45 + 0.35 * Math.sin(time * 1.9), -1.2));

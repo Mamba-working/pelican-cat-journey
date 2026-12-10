@@ -180,6 +180,65 @@ export const SCENES = {
   }
 };
 
+// Our home, made from the tidied photos of the living room and the bedroom
+// (World Labs Atlas: the back of the living room painted, 16 more views
+// generated from it through the bedroom door, splats and a collider made from
+// them, home/). The generated house leaned 5.3 degrees, its floor rising 0.9 m
+// from the living room to the bedroom; it is turned upright as it loads
+// (level). Places are measured from the first painting's camera: d metres
+// along its view, r to its right.
+const HD = (d, r, y = 0) => [Math.round((-0.6 * d + 0.8 * r) * 1000) / 1000, y, Math.round((-0.8 * d - 0.6 * r) * 1000) / 1000];
+SCENES.house = {
+  splat: 'home/home.spz',
+  collider: 'home/home-collision.glb',
+  nav: 'home/nav.json',
+  level: { quaternion: [-0.035605, 0, 0.02965, 0.998926], position: [0, 0.303, 0] },
+  unit: 1,
+  navCell: 0.07,
+  navMaxY: 1.25,
+  navStage: 'adult',
+  floorY: 0,
+  wallHeight: 2.6,
+  background: 0x2a211a,
+  sunFrom: [3.2, 3.5, -5.6],
+  safe: HD(3.7, -0.1),
+  polygon: [HD(0.3, -2.9), HD(0.3, 1.9), HD(11.8, 1.9), HD(11.8, -2.9)].map(([x, , z]) => [x, z]),
+  // The rooms lie one after another along the first painting's view: the
+  // shot follows the cat from room to room (ranges of d, overlapping so a cat
+  // on the line does not flip the shot back and forth).
+  axis: [-0.6, -0.8],
+  zones: [{ shot: 'living', to: 6.9 }, { shot: 'door', from: 6.5, to: 9.6 }, { shot: 'bedroom', from: 9.2 }],
+  // The generated views' own cameras, levelled.
+  shots: {
+    living: { position: [-0.0603, 1.3168, -0.0724], quaternion: [-0.0543903, 0.3156127, 0.0194337, 0.9471286], fov: 40 },
+    door: { position: [-3.1619, 0.953, -3.7324], quaternion: [-0.0926921, 0.3145776, 0.0333782, 0.9441054], fov: 38 },
+    bedroom: { position: [-4.9557, 0.6758, -6.1185], quaternion: [-0.0926921, 0.3145776, 0.0333782, 0.9441054], fov: 38 },
+    bedback: { position: [-5.6724, 0.5648, -7.0745], quaternion: [-0.0003137, 0.948622, 0.0065012, -0.3163448], fov: 38 },
+    back: { position: [-3.0514, 0.936, -4.0618], quaternion: [-0.0003137, 0.948622, 0.0065012, -0.3163448], fov: 38 }
+  }
+};
+
+// Where the cat eats, drinks and digs in the house, and which way it faces
+// there: across the living room's view, so it is seen from the side as the
+// drawings are. Each drawing brings its own bowl or tray, this far ahead of
+// the paws (cat standing heights of 0.252 m, measured on the drawings).
+const ACROSS = Math.atan2(-0.8, 0.6);
+// The tray is just inside the bedroom, off the way in, seen through the door.
+const BOWL_AT = HD(3.4, 0.55), WATER_AT = HD(4.0, 0.55), TRAY_AT = HD(8.9, -0.55);
+const ahead = ([x, y, z], k) => [x + 0.8 * k, y, z - 0.6 * k];
+const SOFA = { cols: 6, rows: 4, n: 24, fps: 8 };
+// The standing prop goes while the drawing with its own plays, and comes back.
+const useProp = (prop, at, kind, seconds) => async (d) => {
+  await d.walk(at, { radius: 0.02 });
+  d.face(ACROSS);
+  await d.wait(0.4);
+  d.hide(prop, 0);
+  d.pose(kind);
+  await d.wait(seconds);
+  d.pose(null);
+  d.show(prop, 0);
+};
+
 // The road home, measured on the painting: the near road on the collision
 // mesh, the bends up the hill from the posed depth (tools/unproject.py).
 // The riders keep to the far side of the road so they stay part of the view.
@@ -839,6 +898,46 @@ export const ACTS = [
         }
       }
     ]
+  },
+  // ------------------------------------------------------------ 家（小样）
+  // The 3D home: free to wander from the living room into the bedroom; Wu on
+  // the sofa, Lin on the rug; the bowl, the water and the tray to use as often as it likes.
+  {
+    id: 'house',
+    chapter: '小样',
+    title: '家',
+    line: '客厅和卧室是连着的，到处走走看看。',
+    scene: 'house',
+    shot: 'living',
+    grade: 'day',
+    music: 'bach',
+    stage: 'adult',
+    spawn: { at: HD(3.7, -0.1), heading: 0.4 },
+    figures: [
+      { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5156, 0.9667], shadow: 0.45 },
+      { id: 'lin', src: 'people/lin-sofa.webp', frames: SOFA, at: HD(4.6, 0.05), height: 0.78, anchor: [0.5171, 0.9661], shadow: 0.5, block: { r: 0.22, h: 0.8 } },
+      { id: 'bowl', src: 'people/prop-bowl.webp', at: ahead(BOWL_AT, 0.058), height: 0.074, anchor: [0.5, 0.97], shadow: 0.14 },
+      { id: 'water', src: 'people/prop-water.webp', at: ahead(WATER_AT, 0.027), height: 0.074, anchor: [0.5, 0.97], shadow: 0.14 },
+      { id: 'tray', src: 'people/prop-tray.webp', at: TRAY_AT, height: 0.149, anchor: [0.5, 0.97], shadow: 0.42 }
+    ],
+    enter(d) { d.hint('点猫碗、水碗、猫砂盆、沙发，或者走进卧室'); },
+    beats: [],
+    extras: [
+      { id: 'h-bowl', again: true, hint: '猫碗里有猫粮', verb: '吃饭', at: BOWL_AT, radius: 0.4, run: useProp('bowl', BOWL_AT, 'eat', 5) },
+      { id: 'h-water', again: true, hint: '水碗里有水', verb: '喝水', at: WATER_AT, radius: 0.4, run: useProp('water', WATER_AT, 'drink', 4) },
+      { id: 'h-tray', again: true, hint: '猫砂盆', verb: '刨猫砂', at: TRAY_AT, radius: 0.4, run: useProp('tray', TRAY_AT, 'dig', 4.4) },
+      {
+        id: 'h-sofa', again: true, hint: '他坐在沙发上', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25,
+        async run(d) {
+          d.pose('knead');
+          await d.wait(3.5);
+          d.pose('rest');
+          d.purr(true);
+          await d.wait(5);
+        }
+      },
+      { id: 'h-bed', again: true, hint: '卧室的床', verb: '跳上床', at: HD(9.75, -0.15, 0.62), radius: 0.4, dy: 0.3, run: rest(6) }
+    ]
   }
 ];
 
@@ -861,14 +960,18 @@ export const CALLS = {
 export const TAPS = {
   sister: ['paw', 'goodbye'],
   hand: ['hand'],
-  lin: ['arrive', 'lin', 'unanswered', 'door'],
-  wu: ['desk', 'bed'],
-  box: ['computer']
+  lin: ['arrive', 'lin', 'unanswered', 'door', 'h-sofa'],
+  wu: ['desk', 'bed', 'h-sofa'],
+  box: ['computer'],
+  bowl: ['h-bowl'],
+  water: ['h-water'],
+  tray: ['h-tray']
 };
 
 // What the paws walk on, for the sound of each step: boxes in the scene
 // (first match wins), else the scene's ground. Measured like the beats.
 export const SURFACES = {
+  house: { ground: 'wood' },
   cattery: {
     ground: 'bench',
     regions: [

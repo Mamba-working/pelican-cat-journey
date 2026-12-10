@@ -29,8 +29,24 @@ const SETS = {
     back: { walk: 'kwalk-back', run: 'kwalk-back', idle: 'kidle-back' }
   }
 };
+// The high-frame drawings of the grown cat (tools/anim_pipeline.py +
+// tools/pack_atlas.py, sprites/atlas/), by view. A pose found here is drawn
+// from the atlas; anything else still from the strips above.
+const ATLAS = {
+  side: { walk: 'walk12', run: 'run12', idle: 'idle8', sit: 'sitidle8', lick: 'groom12', curl: 'sleep8', stretch: 'stretch10', eat: 'eat8', drink: 'drink8', dig: 'dig16', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12' },
+  front: { walk: 'walkfront12', run: 'walkfront12' },
+  back: { walk: 'walkback12', run: 'walkback12' }
+};
+// Which way an atlas drawing faces across the picture (1: right), when not right.
+const FACE = { walkfront12: -1 };
+// Played once before a pose's loop when the cat was on its feet: sitting
+// down before sitting, or before washing (it washes sitting).
+const INTRO = { sit: 'sitdown10', lick: 'sitdown10' };
+const STANDING = new Set(['idle', 'walk', 'run']);
+// Ground covered by one cycle of a gait, in standing heights.
+const STRIDE = { walk12: 1.15, run12: 1.7, walkfront12: 1.15, walkback12: 1.15 };
 // A jump's three parts in its strip's frames (first and last of each).
-const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] } };
+const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] }, jumpup12: { gather: [4, 8], air: [9, 19], land: [20, 22] } };
 // The standing cat is this tall in the model's own units (catlook.js HEIGHT),
 // and a strip's "h" is that height in its pixels; under the ground line every
 // frame keeps this many pixels of margin (tools/sprites.py).
@@ -63,24 +79,26 @@ const vertexShader = `
     v.xyz *= max(0.0, 1.0 - pull / length(v.xyz));
     gl_Position = projectionMatrix * v;
   }`;
-// Where a point of the card (model units from the paws) falls in a strip's
-// frame: fit = (1 / frame width, 1 / frame height, ground v, mirror).
+// Where a point of the card (model units from the paws) falls in a frame:
+// fit = (1 / frame width, 1 / frame height, -, mirror), off = where the paws'
+// spot falls in it (u, v).
 const look = `
   uniform sampler2D mapA, mapB;
   uniform vec4 rectA, rectB, fitA, fitB;
+  uniform vec2 offA, offB;
   uniform vec3 card;
   uniform float mixB;
   varying vec2 vUv;
-  vec2 at(vec4 fit) {
+  vec2 at(vec4 fit, vec2 off) {
     vec2 w = vec2((vUv.x - 0.5) * card.x, vUv.y * card.y - card.z);
-    return vec2(0.5 + w.x * fit.x * fit.w, w.y * fit.y + fit.z);
+    return vec2(w.x * fit.x * fit.w + off.x, w.y * fit.y + off.y);
   }
   vec4 take(sampler2D m, vec4 rect, vec2 uv) {
     float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
     return texture2D(m, rect.xy + clamp(uv, 0.0, 1.0) * rect.zw, -0.5) * inside;
   }
   vec4 both() {
-    vec4 a = take(mapA, rectA, at(fitA)), b = take(mapB, rectB, at(fitB));
+    vec4 a = take(mapA, rectA, at(fitA, offA)), b = take(mapB, rectB, at(fitB, offB));
     return mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), mixB);
   }`;
 const fragmentShader = `
@@ -137,11 +155,32 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     strips[name] = { name, tex, ...m, face: m.face ?? 1, hh, ww: hh * (m.fw / m.fh), jump: JUMP[name] };
   }));
 
+  // The atlas: pages of trimmed frames, each placed by its offset from the paws.
+  const atlas = await fetch(base + 'atlas/cat.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (atlas) {
+    const pages = await Promise.all(atlas.pages.map(async (f) => {
+      const tex = await loader.loadAsync(base + 'atlas/' + f);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return tex;
+    }));
+    const k = STAND / atlas.unit;   // model units per atlas pixel
+    for (const [name, a] of Object.entries(atlas.actions)) {
+      const frames = a.frames.map(([page, x, y, w, h, ox, oy]) => {
+        const tex = pages[page], W = tex.image.width, H = tex.image.height;
+        const fw = w * k, fh = h * k, x0 = ox * k, y0 = -(oy + h) * k;
+        return { tex, rect: [x / W, 1 - (y + h) / H, w / W, h / H], fw, fh, x0, y0, half: Math.max(Math.abs(x0), Math.abs(x0 + fw)), top: y0 + fh };
+      });
+      strips[name] = { name, atlas: true, frames, n: frames.length, fps: a.fps, loop: a.loop, stride: STRIDE[name], face: FACE[name] ?? 1, jump: JUMP[name] };
+    }
+  }
+
   const P = figures.shared;
   const U = {
     mapA: { value: null }, mapB: { value: null },
     rectA: { value: new THREE.Vector4() }, rectB: { value: new THREE.Vector4() },
     fitA: { value: new THREE.Vector4() }, fitB: { value: new THREE.Vector4() },
+    offA: { value: new THREE.Vector2() }, offB: { value: new THREE.Vector2() },
     card: { value: new THREE.Vector3() },
     mixB: { value: 0 }, opacity: { value: 1 }, soft: { value: 0 }, pull: { value: 0 },
     tint: { value: new THREE.Color(1, 1, 1) },
@@ -192,6 +231,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }
 
   function pick(motion) {
+    if (motion.act && strips[ATLAS.side[motion.act]]) return motion.act;
     if (motion.jump !== undefined) return 'jump';
     if ((motion.wiggle ?? 0) > 0.02) return 'gather';
     if ((motion.rest ?? 0) > 0.55 && motion.curl) return 'curl';
@@ -207,6 +247,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }
 
   function stripFor(pose, age) {
+    const drawn = age !== 'kitten' && strips[ATLAS[st.view]?.[pose]];
+    if (drawn) return drawn;
     const set = SETS[age === 'kitten' ? 'kitten' : 'adult'];
     const name = pose === 'gather' ? set.side.jump : set[st.view]?.[pose] ?? set.side[pose] ?? set.side.idle;
     return strips[name] || strips[set.side.idle];
@@ -214,9 +256,21 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
 
   // A frame of a strip into one of the shader's two slots; the card grows to hold it.
   function show(slot, s, frame, box) {
+    const i = ((frame % s.n) + s.n) % s.n;
+    if (s.atlas) {
+      const f = s.frames[i];
+      U['map' + slot].value = f.tex;
+      U['rect' + slot].value.set(...f.rect);
+      U['fit' + slot].value.set(1 / f.fw, 1 / f.fh, 0, s.face);
+      U['off' + slot].value.set(-f.x0 / f.fw, -f.y0 / f.fh);
+      box.w = Math.max(box.w, 2 * f.half);
+      box.h = Math.max(box.h, f.top);
+      return;
+    }
     U['map' + slot].value = s.tex;
-    U['rect' + slot].value.set((((frame % s.n) + s.n) % s.n) / s.n, 0, 1 / s.n, 1);
-    U['fit' + slot].value.set(1 / s.ww, 1 / s.hh, MARGIN / s.fh, s.face);
+    U['rect' + slot].value.set(i / s.n, 0, 1 / s.n, 1);
+    U['fit' + slot].value.set(1 / s.ww, 1 / s.hh, 0, s.face);
+    U['off' + slot].value.set(0.5, MARGIN / s.fh);
     box.w = Math.max(box.w, s.ww);
     box.h = Math.max(box.h, s.hh);
   }
@@ -250,9 +304,14 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       const pose = pick(motion);
       // A pose has only its side drawing; it still faces its own way.
       view(root.parent ? root.parent.rotation.y : 0, pose !== 'walk' && pose !== 'run' && pose !== 'idle');
+      if (pose !== st.pose) st.intro = STANDING.has(st.pose) && age !== 'kitten' ? strips[INTRO[pose]] ?? null : null;
       // A new pose or view cuts straight to its drawing, as drawn animation
       // does; two drawings dissolving into each other read as a double exposure.
-      const s = stripFor(pose, age);
+      let s = stripFor(pose, age);
+      if (st.intro && s.atlas) {
+        if (st.strip === st.intro && st.t * st.intro.fps >= st.intro.n) st.intro = null;
+        else s = st.intro;
+      }
       if (s !== st.strip || pose !== st.pose) {
         st.t = 0;
         if (!GAITS.has(pose)) st.cycle = 0;

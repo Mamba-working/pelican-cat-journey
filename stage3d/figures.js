@@ -200,15 +200,18 @@ const fragmentShader = `
   uniform vec4 rect;
   uniform vec4 black;
   uniform vec4 white;
+  uniform vec4 cell;
   varying vec2 vUv;
   varying float vH;
   ${bayer}
   void main() {
+    // The picture, or the frame of a grid of them that shows now.
+    vec2 fuv = cell.xy + vUv * cell.zw;
     // A little sharper than plain trilinear filtering, as the painting is
     // shown (it is drawn larger than the screen and sampled with a like bias).
-    vec4 t = texture2D(map, vUv, -0.5);
+    vec4 t = texture2D(map, fuv, -0.5);
     // Picture texels to a screen pixel.
-    float texels = max(length(fwidth(vUv * vec2(textureSize(map, 0)))), 1e-4);
+    float texels = max(length(fwidth(fuv * vec2(textureSize(map, 0)))), 1e-4);
     float a = feather.y > 0.0 ? smoothstep(feather.x, feather.y, t.a)
       : mix(t.a, clamp((t.a - 0.5) / max(fwidth(t.a) * 1.5, 1e-3) + 0.5, 0.0, 1.0), smoothstep(0.03, 0.07, fwidth(t.a) / texels));
     vec3 e = linearToOutputTexel(vec4(t.rgb * tint, 1.0)).rgb;
@@ -225,7 +228,7 @@ const fragmentShader = `
       // Light wrap: where the room behind is bright, its blurred light spills
       // over the outer pixel or two of the silhouette (a fixed share of the
       // screen), screened. A feathered picture fades into the room already.
-      float rim = feather.y > 0.0 ? 0.0 : smoothstep(0.95, 0.5, textureLod(map, vUv, log2(texels * buf.y / 360.0)).a) * wrap;
+      float rim = feather.y > 0.0 ? 0.0 : smoothstep(0.95, 0.5, textureLod(map, fuv, log2(texels * buf.y / 360.0)).a) * wrap;
       vec3 room = textureLod(paint, uv, 4.0).rgb;
       e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.7 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
       if (front > 0.5) {
@@ -244,10 +247,11 @@ const fragmentShader = `
 const depthShader = `
   uniform sampler2D map;
   uniform float opacity;
+  uniform vec4 cell;
   varying vec2 vUv;
   ${bayer}
   void main() {
-    if (texture2D(map, vUv).a < 0.5 || bayer(gl_FragCoord.xy) > opacity) discard;
+    if (texture2D(map, cell.xy + vUv * cell.zw).a < 0.5 || bayer(gl_FragCoord.xy) > opacity) discard;
     gl_FragColor = vec4(0.0);
   }`;
 
@@ -281,7 +285,9 @@ export class Figures {
   //         flip, shadow (width in world units), hidden, block: { r, h },
   //         idle: strength of breathing, leaning and head tilt (default 1 for
   //         pictures with a rig, 0 for the rest), a number for all three or
-  //         { breathe, shift, tilt } }
+  //         { breathe, shift, tilt },
+  //         frames: { cols, rows, n, fps }: the picture is a grid of drawings
+  //         (rows from the top), played in a loop; the anchor is a cell's }
   async add(id, spec) {
     this.remove(id);
     const rig = (!spec.paint && RIGS[spec.src.split('/').pop()]) || {};
@@ -299,7 +305,7 @@ export class Figures {
       picture = img;
       tex = new THREE.DataTexture(data, width, height);
       Object.assign(tex, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, needsUpdate: true });
-      aspect = width / height;
+      aspect = spec.frames ? (width / spec.frames.cols) / (height / spec.frames.rows) : width / height;
     }
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
@@ -328,6 +334,7 @@ export class Figures {
       rect: { value: new THREE.Vector4() },
       black: { value: new THREE.Vector4() },
       white: { value: new THREE.Vector4() },
+      cell: { value: new THREE.Vector4(0, 0, 1, 1) },
       idle: { value: new THREE.Vector4() },
       root: { value: new THREE.Vector2(...at(rig.root || [0.5, 0])) },
       chest: { value: new THREE.Vector3(...at(rig.chest || [0.5, 0.5]), rig.chest?.[2] || 1) },
@@ -362,6 +369,7 @@ export class Figures {
     const f = {
       // picture: the loaded image itself (the texture holds its cleaned pixels).
       id, spec, holder, mesh, depth, mat, depthMat, U, tex, picture, shadow, dark, aspect,
+      start: Math.floor(seed * 1000),
       pos: V(...(spec.at || [0, 0, 0])),
       height: spec.height,
       quad: { x0: -anchor[0] * aspect - PAD, x1: (1 - anchor[0]) * aspect + PAD, y0: anchor[1] - 1 - PAD * 0.3, y1: anchor[1] + PAD },
@@ -570,6 +578,12 @@ export class Figures {
       else f.state.speed = damp(f.state.speed, 0, 3, dt);
       if (f.life) this.live(f, dt, time);
       if (f.lit) this.light(f, dt, camera);
+      const F = f.spec.frames;
+      if (F) {
+        // Each figure starts its loop at its own place, so two never move together.
+        const i = (Math.floor(time * F.fps) + f.start) % F.n;
+        f.U.cell.value.set((i % F.cols) / F.cols, 1 - (Math.floor(i / F.cols) + 1) / F.rows, 1 / F.cols, 1 / F.rows);
+      }
       // Stand upright, face the camera.
       f.mesh.rotation.y = Math.atan2(camPos.x - f.pos.x, camPos.z - f.pos.z);
       f.mesh.scale.set(f.height * f.flip, f.height, f.height);

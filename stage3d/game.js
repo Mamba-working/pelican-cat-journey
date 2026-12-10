@@ -27,9 +27,9 @@ const params = new URLSearchParams(location.search);
 const testMode = params.has('test');
 // Each stage knows its name: the animator and the way the body turns go by age.
 for (const [age, stage] of Object.entries(STAGES)) stage.age = age;
-// knob posetest=sit|loaf|lick|yawn|stretch|lie|crouch|wiggle|turn|run|look|purr, comma-joined, plus kitten|young|adult:
+// knob posetest=sit|loaf|lick|yawn|stretch|lie|crouch|wiggle|turn|run|look|purr|eat|drink|dig|knead, comma-joined, plus kitten|young|adult:
 // hold the cat in that state where it stands (test only).
-const posetest = testMode && params.get('posetest');
+let posetest = testMode && params.get('posetest');
 
 // ---------------------------------------------------------------- renderer
 // Phones get lighter paintings, fewer pixels, fewer sorts and 30 frames a second.
@@ -186,9 +186,13 @@ function loadScene(id) {
     const S = SCENES[id];
     const splat = new SplatMesh({ url: knob('lite') ? S.splat.replace(/\.spz$/, '-lite.spz') : S.splat });
     splat.visible = false;
+    // A generated scene that leans is turned upright (SCENES.level), splats and collider alike.
+    const level = S.level && new THREE.Matrix4().compose(V(...S.level.position), new THREE.Quaternion(...S.level.quaternion), V(1, 1, 1));
+    if (level) level.decompose(splat.position, splat.quaternion, splat.scale);
     scene.add(splat);
     const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [solid, nav, stage] = await Promise.all([World.loadGeometry(S.collider), json(`assets/nav/${id}.json`), cat.sprite ? json(`stage/${id}.json`) : null, splat.initialized]);
+    const [solid, nav, stage] = await Promise.all([World.loadGeometry(S.collider), json(S.nav ?? `assets/nav/${id}.json`), cat.sprite ? json(`stage/${id}.json`) : null, splat.initialized]);
+    if (level) solid.applyMatrix4(level);
     const boundary = boundaryGeometry(S.polygon, S.floorY, S.wallHeight);
     loaded[id] = { id, S, splat, world: World.from([solid, boundary]), pick: World.from([solid]), nav: nav ? new Nav(nav) : null, stage };
     return loaded[id];
@@ -382,6 +386,18 @@ function closeStage() {
   }
   ({ spots: nav.closed, jumps: nav.closedJumps } = stageCache.get(key));
   nav.closedKey = key;
+}
+// A scene of several rooms (SCENES.zones): as the cat walks from one room
+// into the next, the shot cuts to that room's, as fixed-camera games do.
+function followZones() {
+  const S = current?.S;
+  if (!S?.zones || body.mode !== 'ground' || memory) return;
+  const d = body.pos.x * S.axis[0] + body.pos.z * S.axis[1];
+  const inside = (z) => d >= (z.from ?? -Infinity) && d <= (z.to ?? Infinity);
+  const now = S.zones.find((z) => z.shot === shotName);
+  if (now && inside(now)) return;
+  const next = S.zones.find(inside);
+  if (next) setShot(next.shot);
 }
 function setShot(name, seconds = 0) {
   shotName = name;
@@ -1072,7 +1088,9 @@ function poseHints(motion, dt) {
   const t = pose.t;
   switch (pose.kind) {
     case 'rest': motion.rest = smoother(clamp(t / 0.9, 0, 1)); motion.curl = 1; break;
-    case 'knead': motion.rest = 0.3 * smoother(clamp(t / 0.6, 0, 1)); motion.reach = 0.28 + 0.5 * Math.max(0, Math.sin(t * 6.2)); break;
+    case 'knead': motion.rest = 0.3 * smoother(clamp(t / 0.6, 0, 1)); motion.reach = 0.28 + 0.5 * Math.max(0, Math.sin(t * 6.2)); motion.act = 'knead'; break;
+    // Drawn as their own actions (spritecat.js ATLAS): at the bowl, the water, the tray.
+    case 'eat': case 'drink': case 'dig': motion.act = pose.kind; break;
     case 'reach': motion.reach = 0.95 * Math.sin(Math.PI * clamp(t / 1.3, 0, 1)); break;
     case 'paw': motion.reach = 0.75 * smoother(clamp(t / 0.7, 0, 1)); break;
     case 'look': motion.glance = 0.25 * Math.sin(t * 1.3); break;
@@ -1183,7 +1201,8 @@ function addFigure(id, spec) {
   const u = S.unit ?? 1;
   const resolved = { ...spec, height: spec.height * u, shadow: spec.shadow ? spec.shadow * u : 0, block: spec.block ? { r: spec.block.r * u, h: spec.block.h * u } : null };
   if (spec.rider) Object.assign(resolved, { paint: riderPaint(spec.rider), canvas: RIDER_CANVAS, anchor: [0.5, RIDER_GROUND / RIDER_CANVAS[1]] });
-  else resolved.src = `assets/figures/${spec.src}`;
+  // A bare name is one of the 2D game's pictures; a path is the prototype's own (people/).
+  else resolved.src = spec.src.includes('/') ? spec.src : `assets/figures/${spec.src}`;
   if (spec.at && spec.ground !== false) {
     const g = current.world.landing(spec.at[0], spec.at[1] + 0.4 * u, spec.at[2], 2 * u, 0.05 * u);
     if (g) resolved.at = [spec.at[0], g.y + (spec.lift || 0) * u, spec.at[2]];
@@ -1303,7 +1322,8 @@ async function runBeat(b) {
   faceTo = null;
   D.purr(false);
   if (extra) {
-    game.seen.add(b.id);
+    // Most things are done once; some (the bowl, the tray) as often as it likes.
+    if (!b.again) game.seen.add(b.id);
     game.busy = false;
     showBeat();
     return;
@@ -2008,6 +2028,7 @@ function update(dt) {
   }
   poseHints(motion, dt);
   behave(motion, dt, wish);
+  followZones();
   motionNow = motion;
 
   catHolder.position.set(body.pos.x, body.pos.y + (motion.hopLift || 0), body.pos.z);
@@ -2273,6 +2294,8 @@ window.__game = {
   sister,
   audio,
   stage: { STAGE, codes: stageCodes, get shot() { return shotName; } },
+  // Test only: change the held pose (the posetest knob) while playing.
+  set posetest(spec) { if (testMode) posetest = spec; },
   // Offline: map where a cat of this age can stand and jump in the current scene.
   buildNav(stageName) {
     const keep = body.stage;
