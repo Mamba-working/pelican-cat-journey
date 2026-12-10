@@ -56,7 +56,7 @@ const BELOW = 0.04;
 const GAITS = new Set(['walk', 'run']);
 // The floor's shade on the paws (as the standees: how dark at the soles, how
 // much of the floor's colour, how high in model units) and the side light.
-const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.08;
+const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.14;
 // The room's light on the whole cat, from the floor round it: brighter in the
 // sun, darker in the shade, a little of its colour.
 const ROOM = { colour: 0.35, lo: 0.72, hi: 1.02 };
@@ -95,7 +95,7 @@ const look = `
   }
   vec4 take(sampler2D m, vec4 rect, vec2 uv) {
     float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-    return texture2D(m, rect.xy + clamp(uv, 0.0, 1.0) * rect.zw, -0.5) * inside;
+    return texture2D(m, rect.xy + clamp(uv, 0.0, 1.0) * rect.zw, -0.15) * inside;
   }
   vec4 both() {
     vec4 a = take(mapA, rectA, at(fitA, offA)), b = take(mapB, rectB, at(fitB, offB));
@@ -105,6 +105,7 @@ const fragmentShader = `
   uniform float opacity, soft, side, mirror, wrap;
   uniform vec4 feet;
   uniform vec3 tint;
+  uniform vec3 lift;
   uniform sampler2D paint;
   uniform mat3 M;
   uniform vec2 cur, base, buf;
@@ -113,6 +114,8 @@ const fragmentShader = `
     vec4 c = both();
     float a = c.a;
     vec3 e = linearToOutputTexel(vec4(c.rgb / max(a, 1e-4) * tint, 1.0)).rgb;
+    // Blacks at the room's darkest tone (figures.js).
+    e = lift + e * (1.0 - lift);
     // The paws stand in the floor's shade, in its colour; the brighter side
     // of the room lights the near flank.
     float up = vUv.y * card.y - card.z;
@@ -123,14 +126,18 @@ const fragmentShader = `
       // bright its light spills over the outer pixel or two, screened.
       vec3 r = M * vec3((gl_FragCoord.xy / buf * 2.0 - 1.0) * cur, -1.0);
       vec2 uv = (r.xy / -r.z) / base * 0.5 + 0.5;
-      float rim = smoothstep(0.95, 0.4, a) * wrap;
+      float rim = smoothstep(0.85, 0.35, a) * wrap;
       vec3 room = textureLod(paint, uv, 4.0).rgb;
-      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.6 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
+      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.25 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
     }
     // Over the cached painting the edge blends; in a live frame the splats
     // behind are drawn after the cat, so the edge is cut at half cover.
     if (soft < 0.5 ? a < 0.5 : a < 0.004) discard;
-    a = (soft < 0.5 ? 1.0 : a) * opacity;
+    // Drawn larger than its pixels, the drawing's soft matte would show the
+    // floor through a wide band round it (a halo): the edge is cut at half
+    // cover and anti-aliased over about a screen pixel and a half instead.
+    float edge = clamp((a - 0.5) / max(fwidth(a) * 1.5, 1e-3) + 0.5, 0.0, 1.0);
+    a = (soft < 0.5 ? 1.0 : mix(a, edge, smoothstep(0.02, 0.06, fwidth(a)))) * opacity;
     gl_FragColor = vec4(e * a, a);
   }`;
 const depthShader = `
@@ -187,7 +194,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     feet: { value: new THREE.Vector4(1, 1, 1, FEET.reach) },
     side: { value: 0 }, mirror: { value: 1 },
     // The backdrop's painting and its remap, lent through the standees.
-    paint: P.paint, M: P.M, cur: P.cur, base: P.base, buf: P.buf, wrap: P.wrap
+    paint: P.paint, M: P.M, cur: P.cur, base: P.base, buf: P.buf, wrap: P.wrap, lift: P.lift
   };
   const geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   // Marks its pixels in the stencil, so the floor's shadow stays off the paws (catlook.js OFF_CAT).

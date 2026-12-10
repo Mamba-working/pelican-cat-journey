@@ -1251,6 +1251,7 @@ async function setupAct(act) {
   pose = null; faceTo = null; held = null; growth = null;
   figures.clear();
   clearGlows();
+  figures.shared.lift.value.fromArray(current.S.lift ?? [0, 0, 0]);
   await Promise.all((act.figures || []).map((f) => addFigure(f.id, f)));
   if (act.carry) D.carry(act.carry.id, act.carry.offset, act.carry.rear);
   for (const g of act.glows || []) addGlow(g);

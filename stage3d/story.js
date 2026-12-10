@@ -200,6 +200,8 @@ SCENES.house = {
   floorY: 0,
   wallHeight: 2.6,
   background: 0x2a211a,
+  // The room's darkest tone, which the drawings' blacks are lifted to.
+  lift: [0.12, 0.085, 0.055],
   sunFrom: [3.2, 3.5, -5.6],
   safe: HD(3.7, -0.1),
   polygon: [HD(0.3, -2.9), HD(0.3, 1.9), HD(11.8, 1.9), HD(11.8, -2.9)].map(([x, , z]) => [x, z]),
@@ -914,8 +916,8 @@ export const ACTS = [
     stage: 'adult',
     spawn: { at: HD(3.7, -0.1), heading: 0.4 },
     figures: [
-      { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5156, 0.9667], shadow: 0.45 },
-      { id: 'lin', src: 'people/lin-sofa.webp', frames: SOFA, at: HD(4.6, 0.05), height: 0.78, anchor: [0.5171, 0.9661], shadow: 0.5, block: { r: 0.22, h: 0.8 } },
+      { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5168, 0.967], shadow: 0.45 },
+      { id: 'lin', src: 'people/lin-sofa.webp', frames: SOFA, at: HD(4.6, 0.05), height: 0.78, anchor: [0.5321, 0.9662], shadow: 0.5, block: { r: 0.22, h: 0.8 } },
       { id: 'bowl', src: 'people/prop-bowl.webp', at: ahead(BOWL_AT, 0.058), height: 0.074, anchor: [0.5, 0.97], shadow: 0.14 },
       { id: 'water', src: 'people/prop-water.webp', at: ahead(WATER_AT, 0.027), height: 0.074, anchor: [0.5, 0.97], shadow: 0.14 },
       { id: 'tray', src: 'people/prop-tray.webp', at: TRAY_AT, height: 0.149, anchor: [0.5, 0.97], shadow: 0.42 }

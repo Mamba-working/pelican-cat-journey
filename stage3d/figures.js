@@ -64,7 +64,7 @@ const FEET = { dark: 0.76, colour: 0.3, reach: 0.12 };
 // The brighter side of the room lights the nearer flank: at most this much
 // lighter on one side and darker on the other, reached when one side of the
 // room is twice as bright as the other.
-const SIDE = 0.08;
+const SIDE = 0.14;
 
 // The cut-outs' edge pixels carry the colour of what they were cut from (a
 // bluish halo on the hair), and the transparent pixels round them are black,
@@ -182,6 +182,7 @@ const bayer = `
 const fragmentShader = `
   uniform sampler2D map;
   uniform vec3 tint;
+  uniform vec3 lift;
   uniform float opacity;
   uniform float soft;
   uniform vec2 feather;
@@ -209,12 +210,15 @@ const fragmentShader = `
     vec2 fuv = cell.xy + vUv * cell.zw;
     // A little sharper than plain trilinear filtering, as the painting is
     // shown (it is drawn larger than the screen and sampled with a like bias).
-    vec4 t = texture2D(map, fuv, -0.5);
+    vec4 t = texture2D(map, fuv, -0.15);
     // Picture texels to a screen pixel.
     float texels = max(length(fwidth(fuv * vec2(textureSize(map, 0)))), 1e-4);
     float a = feather.y > 0.0 ? smoothstep(feather.x, feather.y, t.a)
       : mix(t.a, clamp((t.a - 0.5) / max(fwidth(t.a) * 1.5, 1e-3) + 0.5, 0.0, 1.0), smoothstep(0.03, 0.07, fwidth(t.a) / texels));
     vec3 e = linearToOutputTexel(vec4(t.rgb * tint, 1.0)).rgb;
+    // Its blacks sit at the room's darkest tone, as a painter mixes the room
+    // into a figure's shadows; pure black reads as pasted on.
+    e = lift + e * (1.0 - lift);
     // A feathered edge turns away into shade before it fades (a duvet's fold).
     if (feather.y > 0.0) e *= 0.7 + 0.3 * smoothstep(feather.x, 1.0, t.a);
     // The feet stand in the floor's shade, in its colour; the room's brighter
@@ -230,7 +234,7 @@ const fragmentShader = `
       // screen), screened. A feathered picture fades into the room already.
       float rim = feather.y > 0.0 ? 0.0 : smoothstep(0.95, 0.5, textureLod(map, fuv, log2(texels * buf.y / 360.0)).a) * wrap;
       vec3 room = textureLod(paint, uv, 4.0).rgb;
-      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.7 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
+      e = mix(e, 1.0 - (1.0 - e) * (1.0 - room), rim * 0.3 * smoothstep(0.3, 0.75, dot(room, vec3(0.2126, 0.7152, 0.0722))));
       if (front > 0.5) {
         vec2 q = clamp((uv - rect.xy) / rect.zw, 0.0, 1.0);
         vec3 lo = texture2D(atlas, black.xy + q * black.zw, bias).rgb;
@@ -272,7 +276,8 @@ export class Figures {
     this.all = new Map();
     this.tint = new THREE.Color(1, 1, 1);
     const P = backdrop.material.uniforms;
-    this.shared = { paint: P.map, M: P.M, cur: P.cur, base: P.base, bias: P.bias, atlas: backdrop.atlasMap, buf: { value: new THREE.Vector2(1, 1) }, wrap: { value: 0 } };
+    // lift: the room's darkest tone (SCENES.lift), shared by the standees and the drawn cat.
+    this.shared = { paint: P.map, M: P.M, cur: P.cur, base: P.base, bias: P.bias, atlas: backdrop.atlasMap, buf: { value: new THREE.Vector2(1, 1) }, wrap: { value: 0 }, lift: { value: new THREE.Vector3() } };
     this.wrapLevel = 0;
     this.cached = false;
     this.probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color() };
