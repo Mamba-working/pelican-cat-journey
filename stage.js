@@ -16,6 +16,10 @@ export class Stage {
     this.flakes = [];
     this.marker = null;
     this.hand = null;
+    this.actors = [];
+    this.targets = [];
+    this.dest = null;
+    this.fore = null;
     this.snow = 0;
     this.wind = 0;
     this.wash = null;
@@ -40,6 +44,10 @@ export class Stage {
     this.glows = (def.glows || []).map((g) => ({ ...g, a: g.a ?? 1, now: g.on === false ? 0 : g.a ?? 1 }));
     this.marker = null;
     this.hand = null;
+    this.actors = [];
+    this.targets = [];
+    this.dest = null;
+    this.fore = null;
     this.dark = def.dark || 0;
     this.darkTo = this.dark;
     this.grade = def.grade || {};
@@ -128,11 +136,18 @@ export class Stage {
     for (const sh of this.shadows) this.drawShadow(sh);
     for (const p of this.props.values()) if (p.visible !== false) this.drawProp(p, time);
     if (this.extra) this.extra(c, this, time);
+    // Back to front: actors behind the cat, the cat, actors in front, the
+    // hand, and whatever stands between all of them and us (cage bars).
+    for (const a of this.actors) if (!a.front && !a.hidden) a.draw(c, this);
     cat?.draw(c, this);
+    for (const a of this.actors) if (a.front && !a.hidden) a.draw(c, this);
     if (this.hand) this.drawHand(this.hand);
+    if (this.fore) this.fore(c, this, time);
+    if (this.dest) this.drawDest(this.dest, dt);
     if (this.marker) this.drawMarker(this.marker, time);
     this.drawGrade(dt);
     this.drawLights(dt, cat);
+    this.drawTargets(time);
     this.drawRipples(dt);
     if (this.snow > 0) this.drawSnow(dt, time);
     if (this.wash) { c.fillStyle = this.wash; c.fillRect(0, 0, W, H); }
@@ -200,8 +215,8 @@ export class Stage {
   drawShadow(sh) {
     if (!sh.soft) {
       const t = document.createElement('canvas');
-      t.height = 120;
-      t.width = Math.round(120 * (sh.img.width / sh.img.height));
+      t.height = sh.h > 600 ? 260 : 120;
+      t.width = Math.round(t.height * (sh.img.width / sh.img.height));
       const g = t.getContext('2d');
       g.imageSmoothingQuality = 'high';
       g.drawImage(sh.img, 0, 0, t.width, t.height);
@@ -247,8 +262,70 @@ export class Stage {
   // The hand reaches in from the right edge of the screen, palm up.
   drawHand(h) {
     const c = this.ctx, s = this.scale, sp = h.sprite, [x, y] = this.toScreen(h.x, h.y);
-    const fh = h.h * s, k = fh / sp.fh, fw = sp.fw * k, f = h.frame | 0;
+    const fh = h.h * s * (h.grow ?? 1), k = fh / sp.fh, fw = sp.fw * k, f = h.frame | 0;
     c.drawImage(sp.img, f * sp.fw, 0, sp.fw, sp.fh, x - fw * 0.18, y - fh * 0.62, fw, fh);
+  }
+
+  // Where a tap sent the cat: a small warm spot on the surface, fading in.
+  drawDest(d, dt) {
+    const c = this.ctx, s = this.scale, [x, y] = this.toScreen(d.x, d.y);
+    d.t = (d.t || 0) + dt;
+    const a = Math.min(1, d.t * 4) * 0.55, rx = 22 * s * (d.k || 1), ry = rx * 0.32;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = a;
+    c.drawImage(this.glowSprite('rgba(255,226,170,A)'), x - rx, y - ry, 2 * rx, 2 * ry);
+    c.restore();
+  }
+
+  // Things the player can tap glow and breathe; a paw marks "touch twice".
+  // One off the screen gets an arrow at the edge pointing its way.
+  drawTargets(time) {
+    const c = this.ctx, W = this.canvas.width, H = this.canvas.height, d = this.dpr;
+    for (const t of this.targets) {
+      if (t.hidden) continue;
+      const [wx, wy] = t.at ? t.at() : [t.x, t.y];
+      const [x, y] = this.toScreen(wx, wy);
+      const r = (t.ring || 30) * d * (1 + 0.06 * Math.sin(time * 3)) * (1 + 0.25 * (t.bump || 0));
+      t.bump = Math.max(0, (t.bump || 0) - 0.06);
+      if (x < -r || x > W + r || y < -r || y > H + r) { this.drawArrow(x, y, time); continue; }
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = 0.5;
+      c.drawImage(this.glowSprite('rgba(255,214,150,A)'), x - r * 2, y - r * 2, r * 4, r * 4);
+      c.restore();
+      const u = (time * 0.6 + (t.phase || 0)) % 1;
+      c.lineWidth = 2 * d;
+      c.strokeStyle = 'rgba(255,240,210,.85)';
+      c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke();
+      c.strokeStyle = `rgba(255,232,190,${0.6 * (1 - u)})`;
+      c.beginPath(); c.arc(x, y, r * (1 + 0.9 * u), 0, 7); c.stroke();
+      if (t.paw) this.drawPaw(x, y, r * 0.62, 'rgba(255,246,230,.95)');
+    }
+  }
+
+  drawPaw(x, y, r, color) {
+    const c = this.ctx;
+    c.fillStyle = color;
+    c.beginPath(); c.ellipse(x, y + r * 0.28, r * 0.42, r * 0.36, 0, 0, 7); c.fill();
+    for (const [dx, dy, rr] of [[-0.5, -0.12, 0.17], [-0.18, -0.42, 0.18], [0.18, -0.42, 0.18], [0.5, -0.12, 0.17]]) {
+      c.beginPath(); c.ellipse(x + dx * r, y + dy * r, rr * r, rr * r * 1.25, 0, 0, 7); c.fill();
+    }
+  }
+
+  drawArrow(x, y, time) {
+    const c = this.ctx, W = this.canvas.width, H = this.canvas.height, d = this.dpr, m = 34 * d;
+    const cx = W / 2, cy = H / 2, ang = Math.atan2(y - cy, x - cx);
+    const k = Math.min((W / 2 - m) / Math.abs(Math.cos(ang) || 1e-6), (H / 2 - m) / Math.abs(Math.sin(ang) || 1e-6));
+    const ax = cx + Math.cos(ang) * k, ay = cy + Math.sin(ang) * k, bob = Math.sin(time * 4) * 4 * d;
+    c.save();
+    c.translate(ax + Math.cos(ang) * bob, ay + Math.sin(ang) * bob);
+    c.rotate(ang);
+    c.fillStyle = 'rgba(40,26,14,.45)';
+    c.beginPath(); c.arc(0, 0, 18 * d, 0, 7); c.fill();
+    c.fillStyle = 'rgba(255,236,200,.95)';
+    c.beginPath(); c.moveTo(10 * d, 0); c.lineTo(-6 * d, -8 * d); c.lineTo(-6 * d, 8 * d); c.closePath(); c.fill();
+    c.restore();
   }
 
   drawMarker(m, time) {

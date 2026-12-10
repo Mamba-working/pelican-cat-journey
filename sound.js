@@ -1,7 +1,15 @@
 // All sound runs on one AudioContext, unlocked by the first tap.
-// Recorded: the two pieces of music, a purr, a clock. Made here: the soft
-// taps (the game's one word), paper, the bell, wind and footsteps.
-const FILES = { purr: 'assets/sound/purr.m4a', clock: 'assets/sound/clockTick.m4a' };
+// Recorded: the two pieces of music, the cat's voices (the film's own
+// recordings), a purr, a clock, a lock, and paw steps (Kenney, CC0; see
+// CREDITS-paws.txt). Made here: the two notes of the taps, paper, the bell, wind.
+const FILES = { purr: 'assets/sound/purr.m4a', clock: 'assets/sound/clockTick.m4a', voices: 'assets/sound/voices.m4a', paws: 'assets/sound/paws.m4a', lock: 'assets/sound/lockTurn.m4a' };
+// Where each voice sits in voices.m4a: [start, seconds].
+const VOICES = { kitten: [0, 0.85], adult: [1.03, 0.928], purr: [2.138, 8], door: [10.318, 8.196] };
+// paws.m4a holds one hit per 0.4 s slot, grouped by surface.
+const PAWS = { wood: [0, 4], rug: [5, 7], snow: [8, 12], soft: [13, 17], thud: [18, 20] };
+// The taps are notes of one phrase: the call rises E5, G#5; the answer
+// completes it, B5, E6. Unanswered, the phrase stops halfway.
+const CALL = [659.25, 830.61], ANSWER = [987.77, 1318.51];
 const MUSIC = { bach: 'assets/sound/bach-prelude.m4a', swan: 'assets/sound/the-swan.m4a' };
 
 export class Sound {
@@ -12,9 +20,11 @@ export class Sound {
     this.want = null;
   }
 
+  // Nothing waits on sound: the context resumes and the files decode in the
+  // background, so a slow or failed decode never holds the game up.
   async unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') await this.ctx.resume().catch(() => {});
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       return;
     }
     const C = window.AudioContext || window.webkitAudioContext;
@@ -27,7 +37,8 @@ export class Sound {
     this.musicBus.connect(this.out);
     const load = async (url) => this.ctx.decodeAudioData(await (await fetch(url)).arrayBuffer());
     this.musicLoad = Object.fromEntries(Object.entries(MUSIC).map(([k, u]) => [k, load(u).catch(() => null)]));
-    await Promise.all(Object.entries(FILES).map(async ([k, u]) => { try { this.buffers[k] = await load(u); } catch {} }));
+    for (const [k, u] of Object.entries(FILES)) load(u).then((b) => { this.buffers[k] = b; }).catch(() => {});
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     if (this.want) this.music(this.want);
   }
 
@@ -96,8 +107,54 @@ export class Sound {
     return b;
   }
 
-  // One soft tap: a paw pad on wood or a fingertip on skin. `high` is the
-  // answer, a little lighter and brighter.
+  // A recorded voice: 'kitten' (a meow; rate > 1 makes it a smaller cat),
+  // 'adult', 'purr', 'door'.
+  voice(name, gain = 0.6, rate = 1) {
+    const b = this.buffers.voices, cue = VOICES[name];
+    if (!this.ctx || !b || !cue) return;
+    const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    src.buffer = b;
+    src.playbackRate.value = rate;
+    g.gain.value = gain;
+    src.connect(g).connect(this.out);
+    src.start(this.t, cue[0], cue[1]);
+  }
+
+  // A paw step on a surface: wood, rug, snow, soft, thud.
+  paw(surface = 'wood', gain = 0.25) {
+    const b = this.buffers.paws, r = PAWS[surface] || PAWS.wood;
+    if (!this.ctx || !b) return this.step(surface === 'snow', gain * 0.5);
+    const slot = r[0] + Math.floor(Math.random() * (r[1] - r[0] + 1));
+    const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    src.buffer = b;
+    src.playbackRate.value = surface === 'rug' || surface === 'soft' ? 1.15 : 1.05 + Math.random() * 0.1;
+    g.gain.value = gain;
+    src.connect(g).connect(this.out);
+    src.start(this.t, slot * 0.4 + 0.03, 0.35);
+  }
+
+  // One note of the taps' phrase: a soft music box over the touch itself.
+  note(freq, gain = 0.3, at = 0) {
+    if (!this.ctx) return;
+    const t0 = this.t + at;
+    for (const [m, a] of [[1, 1], [2, 0.28], [3, 0.07]]) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.value = freq * m;
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(gain * a, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.8 / m);
+      o.connect(g).connect(this.out);
+      o.start(t0);
+      o.stop(t0 + 2);
+    }
+  }
+
+  // The n-th (1 or 2) touch of the call, or of the answer.
+  call(n, gain = 0.5) { this.tap(false, gain * 0.6); this.note(CALL[n - 1], gain * 0.5); }
+  answer(n, gain = 0.5) { this.tap(true, gain * 0.5); this.note(ANSWER[n - 1], gain * 0.5); }
+
+  // A soft touch: a paw pad on wood or a fingertip on skin. `high` is a
+  // little lighter and brighter.
   tap(high = false, gain = 0.55) {
     if (!this.ctx) return;
     const t0 = this.t;

@@ -150,5 +150,37 @@
   "fps": 6,
   "loop": false,
   "h": 300
+ },
+ "ksis-cling": {
+  "n": 4,
+  "fw": 216,
+  "fh": 314,
+  "fps": 4,
+  "loop": true,
+  "h": 300
+ },
+ "ksis-paw": {
+  "n": 6,
+  "fw": 236,
+  "fh": 226,
+  "fps": 7,
+  "loop": false,
+  "h": 215
+ },
+ "ksis-walk": {
+  "n": 8,
+  "fw": 298,
+  "fh": 209,
+  "fps": 11,
+  "loop": true,
+  "h": 200
+ },
+ "kpair": {
+  "n": 4,
+  "fw": 269,
+  "fh": 201,
+  "fps": 2,
+  "loop": true,
+  "h": 190
  }
 }

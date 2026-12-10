@@ -1,25 +1,32 @@
 // The album: kraft pages, one memory a spread. Left, the photo (or the slot
 // shaped like the thing the cat must bring); right, the pop-up stage that
 // stands up from the page with the memory playing in its frame.
+//
+// Filling a page is the player's to do, one gesture at a time: the thing
+// flies into its slot, the player rubs the milky photo until it shows, pulls
+// the paper scene up, taps its frame to watch the day, and closes the album.
 const $ = (s, el = document) => el.querySelector(s);
-const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PAW = '<svg viewBox="0 0 64 64"><ellipse cx="32" cy="40" rx="13" ry="11"/><ellipse cx="17" cy="26" rx="5.5" ry="7"/><ellipse cx="27" cy="18" rx="5.5" ry="7.5"/><ellipse cx="38" cy="18" rx="5.5" ry="7.5"/><ellipse cx="48" cy="26" rx="5.5" ry="7"/></svg>';
 
 export class Album {
   // pages: [{ id, kind: 'cover'|'memory'|'later', title, photo, back, note, pop, frame, clip, stills, item, flip }]
-  constructor(pages, { sound, items, hug, save, firstBack, video }) {
+  constructor(pages, { sound, items, hug, save, firstBack, video, wait, auto }) {
     this.pages = pages;
-    // One video element for every memory: iOS lets it play with sound once it
-    // has been started by a tap (see main.js, unlockVideo).
-    this.video = video;
     this.sound = sound;
     this.items = items;
     this.hug = hug;
     this.save = save;
     this.firstBack = firstBack;
+    // One video element for every memory: iOS lets it play with sound once it
+    // has been started by a tap (see main.js, unlockVideo).
+    this.video = video;
+    this.wait = wait;
+    this.auto = auto;
     this.root = $('#album');
     this.left = $('.page.l', this.root);
     this.right = $('.page.r', this.root);
+    this.promptEl = $('#albumPrompt');
     this.filled = new Set(save.filled || []);
     this.sealed = save.sealed !== false;
     this.laterShown = Boolean(save.later);
@@ -29,7 +36,7 @@ export class Album {
     this.root.querySelectorAll('#albumNav button').forEach((b) => { b.onclick = () => this.turn(Number(b.dataset.d)); });
     this.root.addEventListener('click', (e) => { if (e.target === this.root) this.close(); });
     let sx = null;
-    this.root.addEventListener('pointerdown', (e) => { if (!e.target.closest('.corner,.token,.photo')) sx = e.clientX; });
+    this.root.addEventListener('pointerdown', (e) => { if (!e.target.closest('.corner,.photo,.page.r')) sx = e.clientX; });
     this.root.addEventListener('pointerup', (e) => { if (sx !== null && Math.abs(e.clientX - sx) > 60) this.turn(e.clientX < sx ? 1 : -1); sx = null; });
   }
 
@@ -42,6 +49,12 @@ export class Album {
 
   index(id) { return this.pages.findIndex((p) => p.id === id); }
 
+  // The line under the book that says what to do now ('' hides it).
+  prompt(text) {
+    this.promptEl.textContent = text;
+    this.promptEl.classList.toggle('show', Boolean(text));
+  }
+
   open(at = this.at) {
     this.at = Math.max(0, Math.min(this.pages.length - 1, at));
     this.render();
@@ -52,9 +65,10 @@ export class Album {
 
   close() {
     if (this.busy) return;
-    this.root.classList.remove('show');
+    this.root.classList.remove('show', 'working');
     this.stopVideo();
-    $('.token')?.remove();
+    this.prompt('');
+    $('#albumClose').classList.remove('call');
     this.sound?.paper(0.2);
     const r = this.onClose;
     this.onClose = null;
@@ -70,18 +84,22 @@ export class Album {
     this.render();
   }
 
+  head(p) { return `<div class="pg-title">${p.title}</div><div class="pg-no">${this.at} / ${this.pages.length - 1}</div>`; }
+
+  // A page as it is now (for leafing through).
   render() {
     const p = this.pages[this.at];
     this.stopVideo();
-    const no = `<div class="pg-no">${this.at ? this.at + ' / ' + (this.pages.length - 1) : ''}</div>`;
     if (p.kind === 'cover') {
+      this.left.classList.remove('later');
+      this.right.classList.remove('later');
       this.left.innerHTML = `<div class="cover-title"><div><b>我们要一起做的事</b><span>一本旧相册</span></div></div>`;
       this.right.innerHTML = `<div class="cover-title"><div><span>（后面还都是空页）</span></div></div>${this.stamp(70, 76)}`;
       return;
     }
     if (p.kind === 'later') {
       const shown = this.laterShown && p.photo;
-      this.left.innerHTML = `<div class="pg-title">以后</div>${no}` + (shown ? this.photoHTML(p, true) + `<div class="pg-note imagined">${p.note}</div>` : '');
+      this.left.innerHTML = `<div class="pg-title">以后</div><div class="pg-no">${this.at} / ${this.pages.length - 1}</div>` + (shown ? this.photoHTML(p, true) + `<div class="pg-note imagined">${p.note}</div>` : '');
       this.left.classList.toggle('later', !shown);
       this.right.innerHTML = `<div class="pg-title" style="left:50%;top:50%;transform:translate(-50%,-50%);opacity:.4">以后</div>`;
       this.right.classList.add('later');
@@ -90,12 +108,12 @@ export class Album {
     this.left.classList.remove('later');
     this.right.classList.remove('later');
     const done = this.filled.has(p.id);
-    this.left.innerHTML = `<div class="pg-title">${p.title}</div>${no}` + (done ? this.photoHTML(p, true) : this.slotHTML(p)) + (done ? `<div class="pg-note ${p.imagined ? 'imagined' : ''}">${p.note}</div>` : '');
+    this.left.innerHTML = this.head(p) + (done ? this.photoHTML(p, true) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}">${p.note}</div>` : this.slotHTML(p));
     this.right.innerHTML = done ? this.popHTML(p) : this.stamp(60, 64);
     if (done) {
       const ph = $('.photo', this.left);
       ph.onclick = () => this.tapPhoto(p, ph);
-      $('.pop .play', this.right)?.addEventListener('click', () => this.playMemory(p, true));
+      $('.pop .play', this.right)?.addEventListener('click', () => this.playMemory(p));
       if (p.flip) this.wireFlipbook(p);
       requestAnimationFrame(() => $('.pop', this.right)?.classList.add('up'));
       this.frameStill(p);
@@ -127,14 +145,16 @@ export class Album {
     return `<div class="pop"><img class="stage" src="${p.pop}" alt="">
       <div class="frame" style="left:${f[0] * 100}%;top:${f[1] * 100}%;width:${f[2] * 100}%;height:${f[3] * 100}%">${inner}</div>
       <div class="front"></div>
-      ${p.clip || p.stills?.length > 1 ? '<button class="play">▶ 再看一次</button>' : ''}</div>` + (p.flip ? '<div class="corner"></div>' : '');
+      ${p.clip ? '<button class="play">▶ 再看一次</button>' : ''}</div>` + (p.flip ? '<div class="corner"></div>' : '');
   }
 
   // Photos turn over to show the line on their back. The first one is taped shut.
   tapPhoto(p, el) {
     if (p.id === this.pages[1].id && this.sealed) {
       el.animate([{ transform: 'rotate(-2deg)' }, { transform: 'rotate(1deg) rotateY(18deg)' }, { transform: 'rotate(-2deg)' }], { duration: 500 });
+      this.sound?.tap(false, 0.2);
       this.say?.('这张被胶带粘住了，翻不开。');
+      this.onSealedTap?.();
       return;
     }
     el.classList.toggle('flip');
@@ -144,28 +164,30 @@ export class Album {
   // Stills in the frame cross-fade slowly while the page is open.
   frameStill(p) {
     if (!p.stills || p.stills.length < 2 || p.flip) return;
+    clearInterval(this.stillTimer);
     let i = 0;
     const img = $('.pop .frame .still', this.right);
-    this.stillTimer = setInterval(() => { if (!img.isConnected) return clearInterval(this.stillTimer); i = (i + 1) % p.stills.length; img.style.opacity = 0; setTimeout(() => { img.src = p.stills[i]; img.style.opacity = 1; }, 500); }, 2600);
+    if (!img) return;
     img.style.transition = 'opacity .5s';
+    this.stillTimer = setInterval(() => { if (!img.isConnected) return clearInterval(this.stillTimer); i = (i + 1) % p.stills.length; img.style.opacity = 0; setTimeout(() => { img.src = p.stills[i]; img.style.opacity = 1; }, 500); }, 2600);
   }
 
   wireFlipbook(p) {
     const H = this.hug, img = $('.flipbook img', this.right), corner = $('.corner', this.right);
-    if (!H) return;
+    if (!H || !img || !corner) return;
     let f = 0;
     const show = (k) => { f = ((k % H.length) + H.length) % H.length; img.src = H[f]; };
     show(0);
     let x0 = null, f0 = 0;
-    corner.addEventListener('pointerdown', (e) => { x0 = e.clientX; f0 = f; corner.setPointerCapture(e.pointerId); });
-    corner.addEventListener('pointermove', (e) => { if (x0 === null) return; const k = f0 + Math.round((x0 - e.clientX) / 14); if (k !== f) { show(k); this.sound?.paper(0.08); } });
+    corner.addEventListener('pointerdown', (e) => { e.stopPropagation(); x0 = e.clientX; f0 = f; corner.setPointerCapture(e.pointerId); });
+    corner.addEventListener('pointermove', (e) => { if (x0 === null) return; const k = f0 + Math.round((x0 - e.clientX) / 14); if (k !== f) { show(k); this.sound?.paper(0.08); this.flipped = (this.flipped || 0) + 1; } });
     corner.addEventListener('pointerup', () => { x0 = null; });
     this.flipShow = show;
   }
 
-  async playFlip(times = 2) {
+  async playFlip(times = 1) {
     if (!this.flipShow) return;
-    for (let k = 0; k < this.hug.length * times; k++) { this.flipShow(k); this.sound?.paper(0.05); await wait(0.12); }
+    for (let k = 0; k < this.hug.length * times; k++) { this.flipShow(k); this.sound?.paper(0.05); await this.wait(0.12); }
     this.flipShow(this.hug.length - 1);
   }
 
@@ -174,112 +196,290 @@ export class Album {
     const v = this.video;
     v.pause();
     v.onended = null;
+    v.onclick = null;
     v.style.transition = 'none';
     v.style.display = 'none';
   }
 
-  // The memory plays in the frame, opens out to the whole screen, and goes back.
-  async playMemory(p, again = false) {
-    if (!p.clip) { if (p.flip) await this.playFlip(again ? 1 : 2); return; }
+  // The memory starts in its frame and opens out to the whole screen; a tap
+  // (or its end) brings it back into the frame.
+  async playMemory(p) {
+    if (!p.clip) return;
     const frame = $('.pop .frame', this.right);
     if (!frame) return;
+    const was = this.busy;
     this.busy = true;
     this.sound?.duck(true);
-    const r = frame.getBoundingClientRect();
-    const v = this.video;
+    const r = frame.getBoundingClientRect(), v = this.video;
     v.style.transition = 'none';
-    Object.assign(v.style, { display: 'block', opacity: 1, left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', objectFit: 'cover' });
+    Object.assign(v.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', objectFit: 'cover' });
     v.src = p.clip;
     v.muted = false;
     await v.play().catch(() => { v.muted = true; return v.play().catch(() => {}); });
+    if (this.auto) v.playbackRate = 4;
     v.getBoundingClientRect();
-    v.style.transition = 'all 1.1s cubic-bezier(.5,0,.2,1)';
-    await wait(1.4);
+    v.style.transition = 'all .9s cubic-bezier(.5,0,.2,1)';
+    await this.wait(0.5);
     Object.assign(v.style, { left: '0px', top: '0px', width: innerWidth + 'px', height: innerHeight + 'px', objectFit: 'contain' });
-    await new Promise((res) => { v.onended = res; setTimeout(res, (v.duration || 20) * 1000 + 1500); });
+    await new Promise((res) => {
+      v.onended = res;
+      setTimeout(() => { v.onclick = res; }, 900);
+      setTimeout(res, ((v.duration || 20) * 1000) / (this.auto ? 4 : 1) + 1500);
+    });
+    v.onclick = null;
     const r2 = frame.getBoundingClientRect();
     Object.assign(v.style, { left: r2.left + 'px', top: r2.top + 'px', width: r2.width + 'px', height: r2.height + 'px', objectFit: 'cover' });
-    await wait(1.2);
+    await this.wait(1);
     this.stopVideo();
     this.sound?.duck(false);
-    this.busy = false;
+    this.busy = was;
   }
 
-  // The cat brings a thing: the album opens on its page, the thing is put in
-  // its slot, the photo develops, the stage stands up and the memory plays.
-  async place(id, itemImg) {
-    this.at = this.index(id);
-    this.render();
-    this.root.classList.add('show');
-    this.sound?.paper();
-    this.busy = true;
-    const slot = $('.slot', this.left);
-    slot.classList.add('ready');
-    await this.dragIn(slot, itemImg);
-    this.filled.add(id);
-    this.persist();
-    const p = this.pages[this.at];
-    this.left.innerHTML = `<div class="pg-title">${p.title}</div><div class="pg-no">${this.at} / ${this.pages.length - 1}</div>` + this.photoHTML(p, false) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}" style="opacity:0;transition:opacity 2s 3s">${p.note}</div>`;
-    const ph = $('.photo', this.left);
-    ph.onclick = () => this.tapPhoto(p, ph);
-    this.sound?.paper(0.2);
-    await wait(0.15);
-    ph.classList.add('developed');
-    $('.pg-note', this.left).style.opacity = 1;
-    await wait(3.8);
-    this.right.innerHTML = this.popHTML(p);
-    if (p.flip) this.wireFlipbook(p);
-    $('.pop .play', this.right)?.addEventListener('click', () => this.playMemory(p, true));
-    await wait(0.05);
-    $('.pop', this.right).classList.add('up');
-    this.sound?.paper(0.3);
-    await wait(1.6);
-    this.busy = false;
-    await this.playMemory(p);
-    this.busy = true;
-    if (!p.flip) {
-      $('.pop', this.right)?.classList.remove('up');
-      this.sound?.paper(0.2);
-      await wait(1.3);
-      this.busy = false;
-      this.close();
-    } else {
-      this.busy = false;
-      this.say?.('拨一拨右下角的书角。');
-      if (this.auto) setTimeout(() => this.close(), 2500);
-      await new Promise((r) => { this.onClose = r; });
+  // The milky photo clears where the finger rubs; once most of it shows, the
+  // rest comes up by itself.
+  rub(photo) {
+    const face = $('.face', photo), img = $('img', face);
+    photo.classList.add('developed');
+    const cv = document.createElement('canvas');
+    cv.className = 'fog';
+    face.appendChild(cv);
+    const w = img.offsetWidth, h = img.offsetHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    Object.assign(cv.style, { left: img.offsetLeft + 'px', top: img.offsetTop + 'px', width: w + 'px', height: h + 'px' });
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    const g = cv.getContext('2d');
+    const fog = g.createLinearGradient(0, 0, cv.width, cv.height);
+    fog.addColorStop(0, '#e9e6df');
+    fog.addColorStop(1, '#d5dbe0');
+    g.fillStyle = fog;
+    g.fillRect(0, 0, cv.width, cv.height);
+    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '150,150,160'},.08)`; g.fillRect(Math.random() * cv.width, Math.random() * cv.height, 2, 2); }
+    g.globalCompositeOperation = 'destination-out';
+    const R = cv.width * 0.12, cols = 16, rows = 11, seen = new Set();
+    const hand = document.createElement('div');
+    hand.className = 'rubhint';
+    face.appendChild(hand);
+    let last = null, sounded = 0, done = false;
+    return new Promise((resolve) => {
+      const finish = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        hand.remove();
+        cv.style.transition = 'opacity 1s';
+        cv.style.opacity = 0;
+        this.sound?.note(1318.51, 0.12);
+        setTimeout(() => { cv.remove(); resolve(); }, 1000);
+      };
+      const brush = (x, y) => {
+        const gr = g.createRadialGradient(x, y, 0, x, y, R);
+        gr.addColorStop(0, 'rgba(0,0,0,1)');
+        gr.addColorStop(0.6, 'rgba(0,0,0,.7)');
+        gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr;
+        g.fillRect(x - R, y - R, 2 * R, 2 * R);
+        const cx = Math.floor((x / cv.width) * cols), cy = Math.floor((y / cv.height) * rows), rc = Math.ceil((R / cv.width) * cols * 0.7);
+        for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) {
+          const a = cx + i, b = cy + j;
+          if (a >= 0 && a < cols && b >= 0 && b < rows) seen.add(a + b * cols);
+        }
+        if (seen.size >= cols * rows * 0.55) finish();
+      };
+      // Pointer to the photo's own (untilted) pixels.
+      const local = (e) => {
+        const r = cv.getBoundingClientRect(), tilt = ((parseFloat(photo.style.transform.replace(/[^-\d.]/g, '')) || 0) * Math.PI) / 180;
+        const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+        const lx = dx * Math.cos(-tilt) - dy * Math.sin(-tilt), ly = dx * Math.sin(-tilt) + dy * Math.cos(-tilt);
+        return [(lx + w / 2) * dpr, (ly + h / 2) * dpr];
+      };
+      let pressed = false;
+      const stroke = (e) => {
+        const p = local(e);
+        if (last) {
+          const n = Math.ceil(Math.hypot(p[0] - last[0], p[1] - last[1]) / (R * 0.35));
+          for (let i = 1; i <= n; i++) brush(last[0] + ((p[0] - last[0]) * i) / n, last[1] + ((p[1] - last[1]) * i) / n);
+        } else brush(...p);
+        last = p;
+        hand.classList.add('gone');
+        const now = performance.now();
+        if (now - sounded > 140) { sounded = now; this.sound?.paper(0.05); }
+      };
+      const down = (e) => { e.preventDefault(); e.stopPropagation(); pressed = true; last = null; cv.setPointerCapture?.(e.pointerId); stroke(e); };
+      const move = (e) => { if (pressed) stroke(e); };
+      const up = () => { pressed = false; last = null; };
+      cv.addEventListener('pointerdown', down);
+      cv.addEventListener('pointermove', move);
+      cv.addEventListener('pointerup', up);
+      cv.addEventListener('pointercancel', up);
+      const cleanup = () => { cv.removeEventListener('pointerdown', down); cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); };
+      if (this.auto) (async () => { for (let i = 0; i <= 40 && !done; i++) { const u = i / 40; brush(cv.width * (0.1 + 0.8 * u), cv.height * (0.5 + 0.38 * Math.sin(u * 18))); await this.wait(0.02); } finish(); })();
+    });
+  }
+
+  // The scene lies flat on the page; the player pulls it up (a plain tap on
+  // the page stands it up too).
+  pullUp() {
+    const pop = $('.pop', this.right), page = this.right;
+    const tab = document.createElement('div');
+    tab.className = 'pulltab';
+    tab.innerHTML = '<i></i><span>往上拉</span>';
+    page.appendChild(tab);
+    pop.style.transition = 'none';
+    let y0 = null, k = 0, done = false;
+    const set = (v) => { k = v; pop.style.transform = `rotateX(${86 - 86 * v}deg)`; };
+    return new Promise((resolve) => {
+      const stand = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        tab.remove();
+        pop.style.transition = '';
+        pop.style.transform = '';
+        pop.classList.add('up');
+        this.sound?.paper(0.35);
+        setTimeout(resolve, 1500);
+      };
+      const down = (e) => { e.preventDefault(); y0 = e.clientY; k = 0; page.setPointerCapture?.(e.pointerId); };
+      const move = (e) => {
+        if (y0 === null) return;
+        set(clamp((y0 - e.clientY) / (page.clientHeight * 0.4), 0, 1));
+        tab.classList.add('gone');
+        if (k > 0.7) stand();
+      };
+      const up = () => {
+        if (y0 === null || done) return;
+        y0 = null;
+        if (k > 0.3 || k < 0.03) stand();
+        else { pop.style.transition = 'transform .45s cubic-bezier(.3,1.4,.5,1)'; set(0); setTimeout(() => { if (!done) pop.style.transition = 'none'; }, 460); }
+      };
+      page.addEventListener('pointerdown', down);
+      page.addEventListener('pointermove', move);
+      page.addEventListener('pointerup', up);
+      page.addEventListener('pointercancel', up);
+      const cleanup = () => { page.removeEventListener('pointerdown', down); page.removeEventListener('pointermove', move); page.removeEventListener('pointerup', up); page.removeEventListener('pointercancel', up); };
+      if (this.auto) setTimeout(stand, 500);
+    });
+  }
+
+  // The frame holds the day: tap it to watch. A flipbook is flipped by its corner.
+  async watch(p) {
+    const frame = $('.pop .frame', this.right);
+    if (p.clip && frame) {
+      const h = document.createElement('div');
+      h.className = 'playhint';
+      h.innerHTML = '<b>▶</b><span>点一下，看那天</span>';
+      frame.appendChild(h);
+      this.prompt('点一下框里的画面');
+      await new Promise((res) => { frame.onclick = () => { frame.onclick = null; res(); }; if (this.auto) setTimeout(res, 500); });
+      h.remove();
+      this.prompt('');
+      await this.playMemory(p);
+    } else if (p.flip) {
+      this.flipped = 0;
+      this.prompt('按住右下角的书角，往左拨');
+      const t0 = performance.now();
+      while ((this.flipped || 0) < 6 && !this.auto && performance.now() - t0 < 20000) await this.wait(0.2);
+      if (this.auto) await this.playFlip(1);
+    } else if (p.stills) {
+      this.frameStill(p);
+      await this.wait(2.6);
     }
   }
 
-  // Drag the thing the cat brought into its slot (a tap on the slot also works).
-  dragIn(slot, img) {
-    return new Promise((resolve) => {
-      const t = document.createElement('div');
-      t.className = 'token';
-      t.innerHTML = `<img src="${img.src}" alt="">`;
-      document.body.appendChild(t);
-      const home = () => { t.style.left = innerWidth / 2 - 36 + 'px'; t.style.top = innerHeight - 92 + 'px'; };
-      home();
-      t.animate([{ transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 500 });
-      const done = () => {
-        const r = slot.getBoundingClientRect();
-        t.style.transition = 'all .5s ease';
-        t.style.left = r.left + r.width / 2 - 36 + 'px';
-        t.style.top = r.top + r.height / 2 - 36 + 'px';
-        t.style.opacity = 0;
-        setTimeout(() => { t.remove(); slot.classList.remove('ready'); resolve(); }, 520);
-      };
-      slot.onclick = done;
-      let dx = 0, dy = 0, on = false;
-      t.onpointerdown = (e) => { on = true; t.setPointerCapture(e.pointerId); const r = t.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top; };
-      t.onpointermove = (e) => { if (!on) return; t.style.left = e.clientX - dx + 'px'; t.style.top = e.clientY - dy + 'px'; };
-      t.onpointerup = (e) => {
-        on = false;
-        const r = slot.getBoundingClientRect();
-        if (e.clientX > r.left - 40 && e.clientX < r.right + 40 && e.clientY > r.top - 40 && e.clientY < r.bottom + 40) done();
-        else home();
-      };
+  // Done for now: the close button glows and waits for the player.
+  waitClose(text = '看完了，合上相册') {
+    this.busy = false;
+    this.root.classList.remove('working');
+    this.prompt(text);
+    $('#albumClose').classList.add('call');
+    return new Promise((r) => { this.onClose = r; if (this.auto) setTimeout(() => this.close(), 700); });
+  }
+
+  // The thing the cat brought flies in from the album button and settles in its slot.
+  async flyIn(img, from) {
+    const slot = $('.slot', this.left), r = slot.getBoundingClientRect(), size = 70;
+    const el = document.createElement('img');
+    el.src = img.src;
+    el.className = 'flyer';
+    const fx = from ? from.left + from.width / 2 : innerWidth / 2, fy = from ? from.top + from.height / 2 : innerHeight;
+    Object.assign(el.style, { left: fx - size / 2 + 'px', top: fy - size / 2 + 'px', width: size + 'px', height: size + 'px' });
+    document.body.appendChild(el);
+    const dx = r.left + r.width / 2 - fx, dy = r.top + r.height / 2 - fy;
+    await el.animate([
+      { transform: 'translate(0,0) scale(.5)', opacity: 0.6 },
+      { transform: `translate(${dx * 0.5}px,${dy * 0.5 - 60}px) scale(1.5)`, opacity: 1, offset: 0.55 },
+      { transform: `translate(${dx}px,${dy}px) scale(1.25)`, opacity: 1 }
+    ], { duration: 900 / (this.auto ? 3 : 1), easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).finished;
+    slot.classList.add('filled');
+    this.sound?.tap(true, 0.35);
+    this.sound?.note(987.77, 0.14);
+    await el.animate([{ transform: `translate(${dx}px,${dy}px) scale(1.25)`, opacity: 1 }, { transform: `translate(${dx}px,${dy}px) scale(.9)`, opacity: 0 }], { duration: 380, fill: 'forwards' }).finished;
+    el.remove();
+    await this.wait(0.35);
+  }
+
+  // The cat brought a thing: its page opens and the player fills it.
+  async place(id, itemImg, from) {
+    this.at = this.index(id);
+    const p = this.pages[this.at];
+    this.busy = true;
+    this.left.classList.remove('later');
+    this.right.classList.remove('later');
+    this.left.innerHTML = this.head(p) + this.slotHTML(p);
+    this.right.innerHTML = this.popHTML(p);
+    this.root.classList.add('show', 'working');
+    this.sound?.paper();
+    await this.wait(0.5);
+    if (itemImg) await this.flyIn(itemImg, from);
+    this.filled.add(id);
+    this.persist();
+    await this.fill(p);
+    await this.waitClose();
+  }
+
+  // Rub, pull up, watch: the three gestures of a page.
+  async fill(p) {
+    this.left.innerHTML = this.head(p) + this.photoHTML(p, false) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}" style="opacity:0;transition:opacity 1.6s">${p.note}</div>`;
+    const ph = $('.photo', this.left);
+    this.prompt('用手指擦一擦照片，它会慢慢显出来');
+    await this.rub(ph);
+    ph.onclick = () => this.tapPhoto(p, ph);
+    $('.pg-note', this.left).style.opacity = 1;
+    this.prompt('把右边的纸景往上拉起来');
+    await this.pullUp();
+    if (p.flip) this.wireFlipbook(p);
+    $('.pop .play', this.right)?.addEventListener('click', () => this.playMemory(p));
+    await this.watch(p);
+  }
+
+  // Chapter 1 ends with the album given: the player opens it and fills its
+  // first page; that photo is taped shut.
+  async first() {
+    this.at = 0;
+    this.busy = true;
+    this.render();
+    this.root.classList.add('show', 'working', 'cover');
+    this.sound?.paper();
+    this.prompt('点一下，翻开它');
+    await new Promise((res) => {
+      this.root.onclick = (e) => { if (e.target.closest('.book')) { this.root.onclick = null; res(); } };
+      if (this.auto) setTimeout(res, 700);
     });
+    this.root.onclick = null;
+    this.root.classList.remove('cover');
+    this.sound?.paper(0.4);
+    this.at = 1;
+    const p = this.pages[1];
+    this.filled.add(p.id);
+    this.persist();
+    this.right.innerHTML = this.popHTML(p);
+    await this.fill(p);
+    this.prompt('点一下照片，看看背面');
+    const ph = $('.photo', this.left);
+    await new Promise((res) => { this.onSealedTap = res; if (this.auto) setTimeout(() => ph.click(), 500); });
+    this.onSealedTap = null;
+    await this.wait(1.4);
+    await this.waitClose('合上相册');
   }
 
   // Ending: the tape comes away and the first photo turns over by itself.
@@ -290,16 +490,16 @@ export class Album {
     this.render();
     this.root.classList.add('show');
     this.busy = true;
-    await wait(1.8);
+    await this.wait(1.8);
     const ph = $('.photo', this.left);
     ph.classList.add('unsealed');
     this.sound?.paper(0.35);
-    await wait(1.9);
+    await this.wait(1.9);
     ph.classList.add('flip');
     this.sound?.paper(0.3);
     this.sealed = false;
     this.persist();
-    await wait(6);
+    await this.wait(6);
     this.busy = false;
   }
 
@@ -314,18 +514,18 @@ export class Album {
     this.right.classList.add('later');
     this.right.innerHTML = `<div class="pg-title" style="left:50%;top:50%;transform:translate(-50%,-50%);opacity:.4">以后</div>`;
     this.sound?.paper();
-    await wait(0.4);
+    await this.wait(0.4);
     $('.photo', this.left).classList.add('developed');
     $('.pg-note', this.left).style.opacity = 1;
-    await wait(6.5);
+    await this.wait(6.5);
   }
 
   // Chapter 4: the cat turns the pages by itself, to the empty ones.
   async leaf() {
     this.root.classList.add('show');
     this.busy = true;
-    for (let i = 1; i < this.pages.length; i++) { this.at = i; this.render(); this.sound?.paper(0.25); await wait(i === this.pages.length - 1 ? 0.1 : 0.9); }
-    await wait(2.4);
+    for (let i = 1; i < this.pages.length; i++) { this.at = i; this.render(); this.sound?.paper(0.25); await this.wait(i === this.pages.length - 1 ? 0.1 : 0.9); }
+    await this.wait(2.4);
     this.busy = false;
   }
 }
