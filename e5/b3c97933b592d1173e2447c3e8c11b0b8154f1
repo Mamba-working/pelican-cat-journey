@@ -1,0 +1,21 @@
+stage3d/game.js
+  s_ffec89ee30eca3::t_4aed39293373c8 1524
+stage3d/sets.js
+  s_ffec89ee30eca3::t_f72494a794c1ee 226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "e5b3c97933b592d1173e2447c3e8c11b0b8154f1",
+  "prompts": {},
+  "sessions": {
+    "s_ffec89ee30eca3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "673309b7-3f0b-4821-8c25-969319e586ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
