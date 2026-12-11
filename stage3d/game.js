@@ -461,7 +461,8 @@ const unbits = (b64, n) => {
 };
 function closeStage() {
   const nav = current?.nav;
-  if (!nav || !shotName) return;
+  // (Between two chapters the new scene is in before its own shot is set: the old shot's name means nothing in it.)
+  if (!nav || !shotName || !current.S.shots[shotName]) return;
   // The size it is growing to: while it grows, it keeps to the larger cat's places.
   const k = body.stage.size, key = `${current.id}:${shotName}:${k}`;
   if (nav.closedKey === key) return;
