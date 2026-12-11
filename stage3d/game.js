@@ -1521,7 +1521,7 @@ const sis = {
   poses: { cling: 'ksis-cling', paw: 'ksis-paw', walk: 'ksis-walk', jump: 'ksis-jump' },
   now: null,
   async setup(at, flip = false) {
-    for (const [pose, name] of Object.entries(sis.poses)) await addStrip(`sis-${pose}`, name, at, { flip, anchor: pose === 'cling' ? [0.5, 0.92] : [0.5, 0.97] });
+    for (const [pose, name] of Object.entries(sis.poses)) await addStrip(`sis-${pose}`, name, at, { flip, anchor: pose === 'cling' ? [0.5, 0.975] : [0.5, 0.97] });
     sis.now = null;
     attention.add(sis.seen);
   },

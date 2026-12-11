@@ -223,7 +223,7 @@ export async function buildCage() {
   // The bars stand where the sister's drawing holds two of them as she clings
   // at the door (story.js CAGE.sisDoor; her drawn rods, 7.2 cm apart at her
   // depth, seen from the eye): the real bars run over the drawn ones.
-  const bars = [], doorBars = [], D = C.door, z = C.front, top = 0.9, R = 0.003, GAP = C.bars.gap;
+  const bars = [], doorBars = [], D = C.door, z = C.front, top = 0.9, R = 0.0036, GAP = C.bars.gap;
   for (let x = C.bars.at - Math.ceil((C.bars.at + 1.3) / GAP) * GAP; x <= 1.3; x += GAP) {
     if (x > D.x0 - 0.004 && x < D.x1 + 0.004) continue;
     bars.push({ a: [x, 0, z], b: [x, top, z], r: R });
