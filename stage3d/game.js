@@ -16,9 +16,10 @@ import { Blizzard, Snowfall, NightLight, PawPrints } from './blizzard.js';
 import { SecondOrder } from './dynamics.js';
 import { Backdrop, Veil } from './backdrop.js';
 import { paintLight, OFF_CAT } from './catlook.js';
-import { SCENES, ACTS, STAGES, GRADES, MEMORIES, CALLS, SURFACES, TAPS, PAGES, ITEMS, FIRST_BACK } from './story.js';
+import { SCENES, ACTS, STAGES, GRADES, MEMORIES, CALLS, SURFACES, TAPS, PAGES, ITEMS, FIRST_BACK, LITTLE, TIPS } from './story.js';
 import { Album } from './album.js';
-import { buildCage, buildPages } from './sets.js';
+import { buildCage, buildPages, PAGE_RUN } from './sets.js';
+import { initMenu } from './menu.js';
 // Scenes built in code (sets.js), by SCENES[id].set. Chapter 5's pages run
 // from the last memory back to the first (the station page shows its hug).
 const RUN_ORDER = ['station', 'commute', 'tianai', 'hotel', 'friday', 'winter', 'computer', 'pretend', 'meet'];
@@ -1316,11 +1317,13 @@ const D = {
 const PAW_SVG = '<svg viewBox="0 0 64 64"><ellipse cx="32" cy="40" rx="13" ry="11"/><ellipse cx="17" cy="26" rx="5.5" ry="7"/><ellipse cx="27" cy="18" rx="5.5" ry="7.5"/><ellipse cx="38" cy="18" rx="5.5" ry="7.5"/><ellipse cx="48" cy="26" rx="5.5" ry="7"/></svg>';
 // A place to tap: a soft ring with a paw on a point of the scene (or of a figure).
 const targets = new Set();
-function target(anchor, { ring = 34 } = {}) {
+// `anchor` may also be a place on the screen itself ({ screen: [x, y] }, fractions of it). `over`: it
+// stands on a card (the prologue's dark), with `word` under it for what to do.
+function target(anchor, { ring = 34, over = false, word = '' } = {}) {
   const el = document.createElement('div');
-  el.className = 'tgt';
+  el.className = over ? 'tgt over' : 'tgt';
   el.style.setProperty('--r', `${ring}px`);
-  el.innerHTML = `<i></i><b>${PAW_SVG}</b><u></u>`;
+  el.innerHTML = `<i></i><b>${PAW_SVG}</b><u></u>${word ? `<em>${word}</em>` : ''}`;
   document.body.appendChild(el);
   const t = { el, anchor, on: null, screen: null };
   el.addEventListener('pointerdown', (e) => {
@@ -1336,7 +1339,7 @@ function target(anchor, { ring = 34 } = {}) {
 }
 function placeTarget(t) {
   const a = typeof t.anchor === 'function' ? t.anchor() : t.anchor;
-  t.screen = a && toScreen(Array.isArray(a) ? V(...a) : a);
+  t.screen = a && (a.screen ? { x: a.screen[0] * innerWidth, y: a.screen[1] * innerHeight } : toScreen(Array.isArray(a) ? V(...a) : a));
   if (!t.screen) { t.el.style.transform = 'translate(-999px, 0)'; return; }
   // Past the edge of what the shot can show: kept at the edge, an arrow pointing on to it.
   const m = 48, x = clamp(t.screen.x, m, innerWidth - m), y = clamp(t.screen.y, m, innerHeight - m);
@@ -1576,7 +1579,14 @@ Object.assign(D, {
   // A point the frame keeps in view with the cat from now; call what it returns to let it go.
   watch(point) { const f = () => (typeof point === 'function' ? point() : V(...point)); attention.add(f); return () => attention.delete(f); },
   // How much of the frame the cat (or where it was) fills from now: smaller is wider.
-  frame(k) { game.frameK = k; }
+  frame(k) { game.frameK = k; },
+  // A person gives a small nod (they have noticed the cat).
+  nod(id) { const f = figures.get(id); if (f) nods.push({ f, t: 0 }); },
+  // A small heart lifts off the cat's back.
+  heart() { mark('heart', V(body.pos.x, body.pos.y + body.CAT_H * 0.95, body.pos.z), 1.4, HEART, { '--x': `${Math.round((Math.random() - 0.5) * 26)}px` }); },
+  // One of the cat's own small doings (story.js LITTLE) is done: noted, the first time.
+  little: (id) => foundLittle(id),
+  pageNames: (on) => namePages(on)
 });
 // The built scene's own moving parts (the cage door), read when asked.
 Object.defineProperty(D, 'set', { get: () => current?.set ?? null });
@@ -1639,6 +1649,26 @@ function today(items, done = []) {
     const row = el.querySelector(`[data-id="${id}"]`);
     if (row && !row.classList.contains('done')) { row.classList.add('done'); audio.chime(0.2); }
   }
+}
+// Chapter 5: each page's name over it while the cat runs past (from the last memory back to the first).
+const pageNames = [];
+function namePages(on) {
+  for (const p of pageNames.splice(0)) p.el.remove();
+  if (!on) return;
+  RUN_ORDER.forEach((id, i) => {
+    const el = Object.assign(document.body.appendChild(document.createElement('div')), { className: 'pagename', textContent: PAGES.find((p) => p.id === id).title });
+    pageNames.push({ el, at: V(i * PAGE_RUN.gap, PAGE_RUN.cardW / 1.5 + 0.1, PAGE_RUN.back), seen: false });
+  });
+  steps.add(() => {
+    for (const p of pageNames) {
+      const s = Math.abs(body.pos.x - p.at.x) < 1.5 && toScreen(p.at);
+      p.el.classList.toggle('show', Boolean(s));
+      if (!s) continue;
+      // On a phone the page's top is above the picture: the name keeps under the screen's edge, clear of the corners.
+      p.el.style.transform = `translate(${clamp(s.x, 170, innerWidth - 150).toFixed(1)}px, ${Math.max(s.y, 58).toFixed(1)}px) translate(-50%, -100%)`;
+      if (!p.seen) { p.seen = true; audio.flick(0.06); }
+    }
+  });
 }
 // Held down (D.holdFor): it eases into going and out of it, never a jolt.
 let holding = null;
@@ -1876,7 +1906,10 @@ function addFigure(id, spec) {
 let current = null;
 // live: the beats a chapter's script is waiting on (any one of them will do).
 // more: things to do that a chapter's script laid out on the way (optional, like extras).
-const game = { index: -1, act: null, beat: 0, busy: true, free: false, started: false, seen: new Set(), live: [], more: [] };
+// did: the extras done at least once this chapter (they stop twinkling; `seen` ones cannot be done again).
+// rest: the thing the cat has just done where it stands (by id). Its prompt stays away until the cat
+// has left the spot: offered again at once it is noise, and it lay over the next thing's light.
+const game = { index: -1, act: null, beat: 0, busy: true, free: false, started: false, seen: new Set(), did: new Set(), rest: null, live: [], more: [] };
 const store = {
   get() { try { return JSON.parse(localStorage.getItem('cat-journey-3d') || '{}'); } catch { return {}; } },
   set(v) { try { localStorage.setItem('cat-journey-3d', JSON.stringify(v)); } catch {} }
@@ -1938,11 +1971,14 @@ function keepScenes(act) {
 async function setupAct(act) {
   // The cat's drawings this chapter uses (atlas groups, besides core); the rest are let go.
   const drawings = cat.need?.(act.atlas ?? []);
-  current = await loadScene(act.scene);
+  const next = await loadScene(act.scene);
+  await drawings;
+  // From here to the scene's own moving parts being set (living, the body's world) nothing waits: a frame
+  // drawn in between would follow the new scene's rooms with the last one's shots (it stopped on that once).
+  current = next;
   // A built scene lights the figures from its own painting; one with none
   // (the album's pages) leaves them their drawn light.
   backdrop.override = current.set ? current.set.lighting ?? { lightAt: () => false, average: () => false } : null;
-  await drawings;
   for (const s of Object.values(loaded)) s.splat.visible = s === current;
   keepScenes(act);
   backdrop.setOccluder(current.pick.geometry);
@@ -1999,11 +2035,15 @@ async function playAct(index) {
   game.free = false;
   game.live = [];
   game.more = [];
+  game.seen.clear();
+  game.did.clear();
+  game.rest = null;
   runHold = null;
   holding = null;
   for (const t of things.values()) t.drop();
   things.clear();
   steps.clear();
+  namePages(false);
   today(null);
   D.hush();
   snowK = 1;
@@ -2083,13 +2123,16 @@ async function runBeat(b) {
   } catch (e) {
     console.error('这一段出了错', b.id, e);
   }
-  if (live) return b.resolve(b.id);
+  if (live) { game.rest = b.id; return b.resolve(b.id); }
   if (pose?.kind === 'rest') idler.rose();
   pose = null;
   faceTo = null;
   D.purr(false);
   if (extra) {
+    if (b.little) foundLittle(b.little);
     // Most things are done once; some (the bowl, the tray) as often as it likes.
+    game.did.add(b.id);
+    game.rest = b.id;
     if (!b.again) game.seen.add(b.id);
     game.busy = false;
     showBeat();
@@ -2115,8 +2158,14 @@ function reachable() {
   for (const l of game.live) if (near(l)) return l;
   const b = beatNow();
   if (near(b)) return b;
-  for (const x of [...(game.act.extras || []), ...game.more]) if (!game.seen.has(x.id) && near(x)) return x;
+  for (const x of [...(game.act.extras || []), ...game.more]) if (!game.seen.has(x.id) && x.id !== game.rest && near(x)) return x;
   return null;
+}
+// Once the cat has left the spot of what it just did, that thing can be offered again.
+function leftRest() {
+  if (!game.rest || game.busy || body.mode !== 'ground') return;
+  const x = [...(game.act?.extras || []), ...game.more].find((e) => e.id === game.rest);
+  if (!x || !near(x)) game.rest = null;
 }
 function interact() {
   if (memory) return closeMemory();
@@ -2124,17 +2173,18 @@ function interact() {
   if (b) runBeat(b);
 }
 
-// After the last card: back to the title, which now offers the whole way again
+// After the last card: the credits, then the title, which now offers the whole way again
 // and the home as it is now.
-function ending() {
+async function ending() {
   game.busy = true;
   game.started = false;
   setHint('');
-  audio.music(null);
   $('meow').classList.remove('show');
+  $('menuBtn').classList.remove('show');
   $('albumBtn').classList.add('hide');
-  $('start').textContent = '再来一次';
   chapters();
+  await menu.credits();
+  audio.music(null);
   $('title').classList.add('show');
 }
 
@@ -2152,7 +2202,6 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); jumpKey(); }
   if (e.code === 'KeyE' || e.code === 'Enter') interact();
   if (e.code === 'KeyQ' && !e.repeat) callOut();
-  if (e.code === 'KeyM') $('mute').textContent = audio.toggle() ? '声音 开' : '声音 关';
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -2186,9 +2235,12 @@ function keyWish() {
 
 // Touch first. A tap on the floor walks the cat there, jumping up or down on
 // the way; a tap on a person, a thing or the glowing marker takes it there to
-// do what it does. A finger held on the cat makes it purr.
+// do what it does. A finger held on the cat makes it purr; drawn along the
+// cat, it strokes it.
 const TAP_SLOP = 12, HOLD_MS = 450, MATCH_PX = 40, SNAP_PX = 70, LOOK_LEAD = 0.1;
 let press = null;
+// Where a mouse is over the picture (a finger is nowhere until it touches).
+let pointerAt = null;
 // Chapter 5: holding the screen keeps the cat running on (a tap: a few strides).
 let runHold = null;
 canvas.addEventListener('pointerdown', (e) => {
@@ -2196,18 +2248,37 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!e.isPrimary) return;
   if (runHold) { runHold.held = true; runHold.at = performance.now(); return; }
   if (holding) { holding.held = true; return; }
-  press = { x: e.clientX, y: e.clientY, id: e.pointerId, hold: 0, moved: false, purred: false };
-  if (canPurr() && catAt(e.clientX, e.clientY)) {
+  press = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, hold: 0, moved: false, purred: false, stroking: false, onCat: canPurr() && catAt(e.clientX, e.clientY) };
+  if (press.onCat) {
     const p = press;
     p.hold = setTimeout(() => { p.purred = startPurr(); }, HOLD_MS);
+    // (A mouse let go over a button would otherwise never tell the canvas, and the purr would go on.)
+    canvas.setPointerCapture?.(e.pointerId);
   }
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (!press || e.pointerId !== press.id || Math.hypot(e.clientX - press.x, e.clientY - press.y) < TAP_SLOP) return;
+  if (e.pointerType === 'mouse') pointerAt = { x: e.clientX, y: e.clientY };
+  if (!press || e.pointerId !== press.id) return;
+  const far = Math.hypot(e.clientX - press.x, e.clientY - press.y) >= TAP_SLOP;
+  // Begun on the cat and drawn along it: a hand stroking it (it purrs at once, no wait). A finger
+  // held still trembles a pixel or two: that is still a hold, and the cat settles under it.
+  if (press.onCat && (far || press.stroking) && canPurr() && catAt(e.clientX, e.clientY, 1.5)) {
+    press.moved = press.stroking = true;
+    clearTimeout(press.hold);
+    if (!press.purred) press.purred = startPurr();
+    stroke(Math.hypot(e.clientX - press.lx, e.clientY - press.ly));
+    press.lx = e.clientX;
+    press.ly = e.clientY;
+    return;
+  }
+  // (Held and purring already, a small drift of the finger is nothing.)
+  if (press.purred && !far) return;
+  if (!far) return;
   press.moved = true;
   clearTimeout(press.hold);
   endPurr();
 });
+canvas.addEventListener('pointerleave', () => { pointerAt = null; });
 function release(e, tap) {
   if (runHold) {
     if (runHold.held && performance.now() - runHold.at < 260) runHold.burst = gameTime + 0.9;
@@ -2235,15 +2306,17 @@ function catPixels() {
   const a = toScreen(body.pos), b = toScreen(V(body.pos.x, body.pos.y + body.CAT_H, body.pos.z));
   return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 40;
 }
-// Is the screen point on the cat? Generously, for a finger.
-function catAt(x, y) {
+// Is the screen point on the cat? Generously, for a finger (`reach` times as far for one already stroking it).
+function catAt(x, y, reach = 1) {
   const c = toScreen(V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z));
-  return Boolean(c) && Math.hypot(x - c.x, y - c.y) < Math.max(34, 0.8 * catPixels());
+  return Boolean(c) && Math.hypot(x - c.x, y - c.y) < Math.max(34, 0.8 * catPixels()) * reach;
 }
 const catHead = () => V(body.pos.x - Math.sin(body.heading) * body.HALF * 1.4, body.pos.y + body.CAT_H * 0.85, body.pos.z - Math.cos(body.heading) * body.HALF * 1.4);
 const panAt = (p) => { const s = toScreen(p); return s ? clamp((s.x / innerWidth) * 2 - 1, -1, 1) * 0.6 : 0; };
 
 const raycaster = new THREE.Raycaster();
+// A standee under its front layer is drawn on a layer of its own (figures.js UNDER): a tap must still find it.
+raycaster.layers.enableAll();
 function hitAt(x, y) {
   raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
   return current.pick.cast(raycaster.ray.origin, raycaster.ray.direction, 300);
@@ -2280,29 +2353,6 @@ function groundAt(x, y) {
   }
   return best >= 0 ? nav.at(best) : p;
 }
-// Where a standee's picture has paint, on a coarse grid grown by a cell so a
-// fingertip at its edge still counts.
-const paintMasks = new WeakMap();
-function paintedAt(f, uv) {
-  const img = f.tex.image;
-  if (f.spec.paint || !img) return true;
-  let m = paintMasks.get(img);
-  if (!m) {
-    const W = 24, H = 48, c = Object.assign(document.createElement('canvas'), { width: W, height: H });
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(img, 0, 0, W, H);
-    const a = g.getImageData(0, 0, W, H).data;
-    m = { W, H, on: new Uint8Array(W * H) };
-    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-      if (a[(j * W + i) * 4 + 3] < 60) continue;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (i + di >= 0 && i + di < W && j + dj >= 0 && j + dj < H) m.on[(j + dj) * W + i + di] = 1;
-      }
-    }
-    paintMasks.set(img, m);
-  }
-  return m.on[clamp(Math.floor((1 - uv.y) * m.H), 0, m.H - 1) * m.W + clamp(Math.floor(uv.x * m.W), 0, m.W - 1)] === 1;
-}
 // The person under the finger: a standee where its picture has paint, or the
 // sister in her nest. Returns { id, at } (where to look) or null.
 function personAt(x, y) {
@@ -2311,7 +2361,7 @@ function personAt(x, y) {
   for (const f of figures.all.values()) {
     if (!f.holder.visible || f.opacity < 0.5) continue;
     const h = raycaster.intersectObject(f.mesh, false)[0];
-    if (h && (!best || h.distance < best.d) && paintedAt(f, h.uv)) best = { d: h.distance, id: f.id, at: h.point };
+    if (h && (!best || h.distance < best.d) && figures.painted(f, h.uv)) best = { d: h.distance, id: f.id, at: h.point };
   }
   if (best) return best;
   if (!sister.on) return null;
@@ -2324,57 +2374,95 @@ function tappable() {
   return [...new Set([...game.live, beatNow(), ...[...(game.act.extras || []), ...game.more].filter((x) => !game.seen.has(x.id))])].filter((b) => b && !b.auto);
 }
 const labelOf = (b) => (typeof b.label === 'function' ? b.label(D) : b.label);
+// How far a screen point is from the line between two others.
+function offLine(x, y, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, k = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(x - a.x - k * dx, y - a.y - k * dy);
+}
 // What a tap asks for: the beat or extra of the person tapped, or whose spot,
-// marker or label is under the finger, or whose spot or label the tap landed
-// near in the scene. The closest of them, or null.
+// marker or label is under the finger (anywhere from the spot up to where its
+// marker floats), or whose spot or label the tap landed near in the scene.
+// The closest of them, or null. A thing the story is waiting on wins a near
+// tie with one that is only there to be tried (the bell beside the sofa's own spot).
 function thingAt(x, y, hit, person) {
   const u = current.S.unit ?? 1;
-  let best = null, score = 1;
-  const consider = (b, k) => { if (k < score) { score = k; best = b; } };
+  let best = null, score = Infinity;
   for (const b of tappable()) {
-    if (person && TAPS[person.id]?.includes(b.id)) consider(b, 0);
+    // How far off the tap is, in the thing's own reach (under 1: on it).
+    let k = Infinity;
+    const consider = (v) => { if (v < k) k = v; };
+    if (person && TAPS[person.id]?.includes(b.id)) consider(0);
     const at = V(...spotOf(b)), l = labelOf(b), label = l && V(...l);
-    for (const p of [at, V(at.x, at.y + 0.22 * u, at.z), label]) {
-      const s = p && toScreen(p);
-      if (s) consider(b, Math.hypot(s.x - x, s.y - y) / MATCH_PX);
-    }
-    if (!hit) continue;
-    if (Math.abs(hit.y - at.y) < ((b.dy ?? 0.15) + 0.15) * u) consider(b, Math.hypot(hit.x - at.x, hit.z - at.z) / ((b.radius ?? 0.35) * u));
-    if (label) consider(b, hit.distanceTo(label) / (0.3 * u));
+    const foot = toScreen(at), top = toScreen(V(at.x, at.y + 0.22 * u, at.z)), tag = label && toScreen(label);
+    if (foot && top) consider(offLine(x, y, foot, top) / MATCH_PX);
+    if (tag) consider(Math.hypot(tag.x - x, tag.y - y) / MATCH_PX);
+    if (hit && Math.abs(hit.y - at.y) < ((b.dy ?? 0.15) + 0.15) * u) consider(Math.hypot(hit.x - at.x, hit.z - at.z) / ((b.radius ?? 0.35) * u));
+    if (hit && label) consider(hit.distanceTo(label) / (0.3 * u));
+    if (k >= 1) continue;
+    // Among those it is on, one the story waits on goes before one that is only there to be tried.
+    const rank = game.live.includes(b) || b === beatNow() ? k : k * 1.4 + 0.15;
+    if (rank < score) { score = rank; best = b; }
   }
   return best;
 }
-function ripple(x, y) {
+// A ring where a tap landed. `kind`: 'dim' for one the story has no use for just now
+// (heard, all the same), 'no' for one on a place the cat cannot get to.
+function ripple(x, y, kind = '') {
   const el = document.createElement('div');
-  el.className = 'ripple';
+  el.className = `ripple ${kind}`;
   el.style.left = x + 'px';
   el.style.top = y + 'px';
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 700);
+}
+// Where the cat was sent: a ring lying on the floor there as the floor lies in
+// the picture, and a paw print in it pointing the way the cat will come.
+function floorMark(p) {
+  const s = toScreen(p), c = toScreen(body.pos), u = current.S.unit ?? 1;
+  if (!s) return;
+  const view = p.clone().sub(camera.position).normalize();
+  const side = toScreen(p.clone().addScaledVector(V(1, 0, 0).applyQuaternion(camera.quaternion), 0.13 * u));
+  const r = clamp(side ? Math.hypot(side.x - s.x, side.y - s.y) : 16, 14, 32);
+  const a = c ? Math.atan2(s.y - c.y, s.x - c.x) + Math.PI / 2 : 0;
+  mark('step', p.clone(), 1, `<div class="flat"><i></i><i></i><b>${PAW_SVG}</b></div>`, { '--sq': clamp(Math.abs(view.y) + 0.12, 0.24, 0.9).toFixed(3), '--r': `${r.toFixed(1)}px`, '--a': `${a.toFixed(3)}rad` });
+  audio.flick(0.05);
+}
+// A tap on a place it cannot get to (a wall, the sky, a shelf too high): it looks there, and stays.
+let nowhereAt = -9;
+function nowhere(x, y, p) {
+  ripple(x, y, 'no');
+  if (p) look(p, 0.7);
+  if (gameTime - nowhereAt < 0.5) return;
+  nowhereAt = gameTime;
+  audio.tap(false, 0.1);
 }
 // The cat turns its head to what it is about to go to.
 let lookAt = null, tapSeq = 0, chirpAt = -9;
 function look(p, seconds) { lookAt = { p: p.clone(), until: gameTime + seconds }; }
 async function clickAt(x, y) {
   if (memory) return closeMemory();
-  if (!game.started || (game.busy && !game.free) || body.mode !== 'ground') return;
+  if (!game.started) return;
+  if ((game.busy && !game.free) || body.mode !== 'ground') return ripple(x, y, 'dim');
   const hit = hitAt(x, y), person = personAt(x, y);
   const thing = thingAt(x, y, hit?.point, person);
   const c = toScreen(V(body.pos.x, body.pos.y + body.BODY_Y, body.pos.z));
   if (!thing && c && Math.hypot(x - c.x, y - c.y) < 0.45 * catPixels()) return chirp(x, y);
   const to = thing ? null : groundAt(x, y);
-  if (!thing && !to) return;
+  if (!thing && !to) return nowhere(x, y, hit?.point);
   endPurr();
+  stretching = null;
   const seq = ++tapSeq;
   look(person?.at ?? hit?.point ?? to ?? V(...spotOf(thing)), 0.25);
   if (thing) {
+    if (person) tried('people');
     // A ring closes on the thing or person, and the cat sees it before it goes.
     if (!focusOn(thing)) ripple(x, y);
+    audio.flick(0.07);
     await wait(LOOK_LEAD);
     if (seq === tapSeq) goToBeat(thing);
     return;
   }
-  ripple(x, y);
+  floorMark(to);
   const r = await body.walkTo(to, {});
   if (r === 'tooHigh' && gameTime - tooHighSaid > 6) {
     tooHighSaid = gameTime;
@@ -2427,10 +2515,10 @@ function updateMarks() {
   }
 }
 // One ring closing on the thing tapped: on its label, or on its spot when the
-// label lies under the chapter line or the sound switch. False if both do.
+// label lies under the chapter line or the menu button. False if both do.
 function focusOn(b) {
   const u = current.S.unit ?? 1, l = labelOf(b), at = spotOf(b);
-  const hud = ['hud', 'mute'].map((id) => $(id).getBoundingClientRect());
+  const hud = ['hud', 'menuBtn'].map((id) => $(id).getBoundingClientRect());
   const clear = (p) => {
     const s = toScreen(p);
     return s && !hud.some((r) => s.x > r.left - 18 && s.x < r.right + 18 && s.y > r.top - 18 && s.y < r.bottom + 18);
@@ -2488,6 +2576,7 @@ function windAcross(at) {
 function callOut() {
   if (!canCall() || gameTime - callAt < 0.8) return;
   callAt = gameTime;
+  tried('meow');
   const R = CALLS[game.act?.id] || {}, head = catHead();
   const wind = R.wind && snowLayers.length ? windAcross(head) : null;
   audio.voice(body.stage.voice, { pan: panAt(head), wind });
@@ -2522,6 +2611,7 @@ async function figureAnswers(f, word) {
   if (figures.get(f.id) !== f || f.opacity < 0.99 || f.want !== 1) return;
   nods.push({ f, t: 0 });
   if (word) speak(word, f.id, 1.8);
+  foundLittle('called');
   look(f.pos.clone().add(V(0, f.height * 0.8, 0)), 1.4);
 }
 // A nod: the figure lifts a little from its feet, quickly, back, and a smaller
@@ -2558,7 +2648,8 @@ function startPurr() {
   if (!canPurr()) return false;
   tapSeq++;
   body.cancelGoal('purr');
-  purr = { t: 0, wave: 0.4, side: 1 };
+  purr = { t: 0, wave: 0.4, side: 1, stroked: 0, heart: 70 };
+  tried('pet');
   audio.loop('purr', true, 0.5, 'held');
   navigator.vibrate?.(10);
   return true;
@@ -2568,12 +2659,41 @@ function endPurr() {
   purr = null;
   audio.loop('purr', false, 0, 'held');
 }
+// A hand drawn along the purring cat, `px` more of it: a small heart lifts off
+// its back now and then, and after a good few strokes it gets up into a long
+// stretch (the filmed one, stand to stand, played through once even if the
+// hand has gone; a tap that sends it somewhere ends it).
+const HEART = '<svg viewBox="0 0 24 24"><path d="M12 20.5C5.5 15.6 3 12.4 3 9a4.6 4.6 0 0 1 9-1.6A4.6 4.6 0 0 1 21 9c0 3.4-2.5 6.6-9 11.5z"/></svg>';
+const STROKES = 240, STRETCH = 4.2;
+let stretching = null;
+function stroke(px) {
+  if (!purr) return;
+  purr.stroked += px;
+  purr.strokedAt = gameTime;
+  if (purr.stroked > purr.heart) {
+    purr.heart = purr.stroked + 120;
+    D.heart();
+  }
+  if (purr.stroked > 150) foundLittle('purr');
+  if (purr.stroked > STROKES && !purr.stretched && !stretching) {
+    purr.stretched = true;
+    stretching = { t: 0 };
+  }
+}
 // The cat's own feelings for the animator: where it looks, the purr, the loaf.
 function feel(motion, dt, wish) {
   if (purr && (wish || game.busy || memory || body.goal || body.mode !== 'ground')) endPurr();
+  if (stretching) {
+    stretching.t += dt;
+    if (stretching.t > STRETCH || wish || game.busy || memory || body.goal || body.mode !== 'ground' || pose) stretching = null;
+    else motion.act = 'stretch';
+  }
   if (purr) {
     purr.t += dt;
-    motion.idle = { kind: 'loaf', t: purr.t };
+    if (purr.t > 2.5) foundLittle('purr');
+    // Stroked, it stays on its feet under the hand until it has had its stretch; held still, it settles.
+    purr.standing = !purr.stretched && gameTime - (purr.strokedAt ?? -9) < 1;
+    motion.idle = purr.standing ? null : { kind: 'loaf', t: purr.t };
     // Waves rise off its back, now this side, now that.
     if (purr.t > purr.wave) {
       purr.wave = purr.t + 0.55;
@@ -2585,9 +2705,158 @@ function feel(motion, dt, wish) {
   purrLevel = damp(purrLevel, purr ? 1 : 0, purr ? 1.8 : 4, dt);
   if (purrLevel > 0.005) {
     motion.purr = purrLevel;
-    motion.rest = Math.max(motion.rest ?? 0, LOAF * purrLevel);
+    if (!stretching && !purr?.standing) motion.rest = Math.max(motion.rest ?? 0, LOAF * purrLevel);
   }
   if (lookAt && gameTime < lookAt.until) motion.look = lookAt.p;
+}
+
+// ---------------------------------------------------------------- little things
+// The cat's own small doings (story.js LITTLE): each is noted once, for good,
+// on a slip of paper let down from the top as it happens, with its paw print.
+// The menu keeps the list.
+// (A save may name doings a later version no longer has: only the ones there are count.)
+const slips = [], littleFound = new Set((store.get().little || []).filter((id) => LITTLE.some((x) => x.id === id)));
+let slipUp = false;
+function foundLittle(id) {
+  const it = LITTLE.find((x) => x.id === id);
+  if (!it || littleFound.has(id)) return;
+  littleFound.add(id);
+  store.set({ ...store.get(), little: [...littleFound] });
+  slips.push(`<i>${PAW_SVG}</i><span>${it.text}</span><small>${littleFound.size} / ${LITTLE.length}</small>`);
+  showSlips();
+}
+async function showSlips() {
+  if (slipUp) return;
+  slipUp = true;
+  const el = $('slip') || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'slip' });
+  while (slips.length) {
+    // Not over the album or a memory: it waits for the scene to be back.
+    while (albumUp || memory || menu.paused || $('card').classList.contains('show')) await pause(0.5);
+    el.innerHTML = slips.shift();
+    el.getBoundingClientRect();
+    el.classList.add('show');
+    audio.chime(0.16);
+    await pause(4.2);
+    el.classList.remove('show');
+    await pause(0.8);
+  }
+  slipUp = false;
+}
+
+// ---------------------------------------------------------------- help
+// A word of help the first time there is something new to try (story.js TIPS),
+// shown once ever, under the hint, when the cat has been the player's for a
+// few seconds; it goes when the thing has been tried, or after a while.
+const tips = { el: null, now: null, free: 0, until: 0, done: new Set(store.get().tips || []), tried: new Set() };
+// The player has found it without being told (or with): its line is not needed again, in this game or the next.
+function tried(what) {
+  tips.tried.add(what);
+  if (tips.done.has(what)) return;
+  tips.done.add(what);
+  store.set({ ...store.get(), tips: [...tips.done] });
+}
+function updateTips(dt) {
+  const open = game.started && !game.busy && !memory && !albumUp && body.mode === 'ground';
+  tips.free = open ? tips.free + dt : 0;
+  if (tips.now) {
+    if (!open || gameTime > tips.until || tips.tried.has(tips.now.id)) {
+      tips.el.classList.remove('show');
+      if (tips.now.nudge) $(tips.now.nudge)?.classList.remove('nudge');
+      // Gone before it could be read (the story took the cat just then): it comes again another time.
+      if (gameTime < tips.until - 6 && !tips.tried.has(tips.now.id)) tips.done.delete(tips.now.id);
+      else store.set({ ...store.get(), tips: [...tips.done] });
+      tips.now = null;
+      tips.free = 0;
+    }
+    return;
+  }
+  const t = tips.free > 6 && TIPS.find((x) => !tips.done.has(x.id) && !tips.tried.has(x.id) && x.acts.includes(game.act?.id) && (!x.who || figures.get(x.who)?.opacity > 0.9));
+  if (!t) return;
+  tips.el ??= Object.assign($('hud').appendChild(document.createElement('div')), { id: 'tip' });
+  tips.el.innerHTML = `${PAW_SVG}<span>${coarse && t.touch ? t.touch : t.text}</span>`;
+  tips.el.classList.add('show');
+  if (t.nudge) $(t.nudge)?.classList.add('nudge');
+  tips.now = t;
+  tips.until = gameTime + 9;
+  tips.done.add(t.id);
+}
+// Left alone for a while with something to do: the hint leans out once more and its light beats.
+let touchedAt = 0, nudgedAt = 0;
+function nudge() {
+  const waiting = [...targets].some((t) => t.on) || (!game.busy && beatNow());
+  if (!game.started || !waiting || memory || albumUp || gameTime - touchedAt < 16 || gameTime - nudgedAt < 16) return;
+  nudgedAt = gameTime;
+  for (const el of [$('hint'), $('marker')]) {
+    el.classList.remove('nudge');
+    void el.offsetWidth;
+    el.classList.add('nudge');
+    // (Left on, the marker's three quick beats would stand in for its own slow one for good.)
+    setTimeout(() => el.classList.remove('nudge'), 2600);
+  }
+}
+
+// ---------------------------------------------------------------- a mouse
+// A mouse shows what a click would do before it is made: a paw print where the
+// cat would walk, a lit one on a thing to do (with the word for it), a paw with
+// a heart on the cat itself, a faint one while the story has the cat. Drawn
+// here, so there is no picture to load and none to go missing.
+const coarse = matchMedia('(pointer:coarse)').matches;
+(() => {
+  const PADS = [[32, 41, 13, 11], [16.5, 27, 5.5, 7], [26.5, 18.5, 5.5, 7.5], [38, 18.5, 5.5, 7.5], [48, 27, 5.5, 7]];
+  const draw = (px, { fill = '#fff3dc', alpha = 1, ring = false, heart = false }) => {
+    const c = Object.assign(document.createElement('canvas'), { width: px, height: px }), g = c.getContext('2d');
+    g.scale(px / 64, px / 64);
+    g.globalAlpha = alpha;
+    g.translate(32, 32);
+    g.scale(0.72, 0.72);
+    g.translate(-32, -31);
+    g.lineJoin = 'round';
+    if (ring) { g.beginPath(); g.arc(32, 31, 38, 0, 7); g.strokeStyle = 'rgba(40,22,10,.55)'; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#ffe2a8'; g.lineWidth = 3; g.stroke(); }
+    for (const pass of ['stroke', 'fill']) for (const [x, y, rx, ry] of PADS) {
+      g.beginPath();
+      g.ellipse(x, y, rx, ry, 0, 0, 7);
+      if (pass === 'stroke') { g.strokeStyle = 'rgba(40,22,10,.9)'; g.lineWidth = 7; g.stroke(); } else { g.fillStyle = fill; g.fill(); }
+    }
+    if (heart) {
+      g.translate(44, -6);
+      g.scale(1.25, 1.25);
+      const h = new Path2D('M12 20.5C5.5 15.6 3 12.4 3 9a4.6 4.6 0 0 1 9-1.6A4.6 4.6 0 0 1 21 9c0 3.4-2.5 6.6-9 11.5z');
+      g.strokeStyle = 'rgba(40,22,10,.9)'; g.lineWidth = 5; g.stroke(h);
+      g.fillStyle = '#ffab98'; g.fill(h);
+    }
+    return c.toDataURL();
+  };
+  const looks = { walk: {}, do: { fill: '#ffd98a', ring: true }, pet: { heart: true }, wait: { alpha: 0.45 } };
+  const vars = (make) => Object.keys(looks).map((k) => `--cur-${k}:${make(k)} 16 16,pointer`).join(';');
+  const sharp = (fn) => `@supports (cursor:${fn}(url(x.png) 2x) 0 0,auto){:root{${vars((k) => `${fn}(url(${draw(64, looks[k])}) 2x)`)}}}`;
+  document.head.appendChild(document.createElement('style')).textContent = `:root{${vars((k) => `url(${draw(32, looks[k])})`)}}
+${sharp('-webkit-image-set')}${sharp('image-set')}
+@media (pointer:fine){#stage canvas{cursor:var(--cur-walk)}
+body[data-cur="do"] #stage canvas,.tgt,#marker,#prompt.show{cursor:var(--cur-do)}
+body[data-cur="pet"] #stage canvas{cursor:var(--cur-pet)}
+body[data-cur="wait"] #stage canvas{cursor:var(--cur-wait)}}`;
+})();
+const hoverTip = Object.assign(document.body.appendChild(document.createElement('div')), { className: 'hovertip' });
+let hoverTick = 0;
+function updateHover() {
+  if (coarse || hoverTick++ % 3) return;
+  let cur = 'wait', tip = null;
+  if (pointerAt && game.started && !memory) {
+    if (runHold || holding) cur = 'walk';
+    else if ((!game.busy || game.free) && body.mode === 'ground') {
+      const { x, y } = pointerAt, thing = thingAt(x, y, hitAt(x, y)?.point, personAt(x, y));
+      cur = thing ? 'do' : canPurr() && catAt(x, y, 0.7) ? 'pet' : 'walk';
+      // (Beside the thing, the prompt already says it.)
+      if (thing?.verb && thing !== reachable()) tip = thing;
+    }
+  }
+  if (document.body.dataset.cur !== cur) document.body.dataset.cur = cur;
+  const s = tip && toScreen(V(...(labelOf(tip) || spotOf(tip))).add(V(0, labelOf(tip) ? 0 : 0.2 * (current.S.unit ?? 1), 0)));
+  hoverTip.classList.toggle('show', Boolean(s));
+  if (s) {
+    if (hoverTip.textContent !== tip.verb) hoverTip.textContent = tip.verb;
+    hoverTip.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -135%)`;
+  }
 }
 
 // ---------------------------------------------------------------- paws
@@ -2657,7 +2926,6 @@ $('marker').addEventListener('click', () => {
 // The press is a user gesture: it also wakes the audio if the phone suspended it.
 $('meow').addEventListener('pointerdown', (e) => { e.preventDefault(); audio.unlock(); callOut(); });
 $('prompt').addEventListener('click', () => interact());
-$('mute').addEventListener('click', () => ($('mute').textContent = audio.toggle() ? '声音 开' : '声音 关'));
 
 // ---------------------------------------------------------------- frame
 function placeMarker() {
@@ -2685,7 +2953,7 @@ function placeMarker() {
 // Small things worth a look shimmer once the cat comes close.
 const sparks = [];
 function placeSparks() {
-  const list = game.busy || memory ? [] : [...(game.act?.extras || []), ...game.more].filter((x) => !game.seen.has(x.id));
+  const list = game.busy || memory ? [] : [...(game.act?.extras || []), ...game.more].filter((x) => !game.did.has(x.id));
   const u = current.S.unit ?? 1;
   let n = 0;
   for (const x of list) {
@@ -2724,6 +2992,7 @@ function getUp() {
   idler.left = null;
 }
 function rouse() {
+  touchedAt = gameTime;
   idler.poke();
   getUp();
 }
@@ -2927,7 +3196,11 @@ function update(dt) {
   restButton();
   placeMarker();
   placeSparks();
+  leftRest();
   placePrompt();
+  updateHover();
+  updateTips(dt);
+  nudge();
 }
 
 let lastFrame = 0, frameMs = 0, fpsAt = 0, fpsCount = 0;
@@ -3038,10 +3311,12 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(clock.getDelta(), 1 / 20);
   // Held upright, a phone shows the turn-me-sideways card and the game waits.
   if (phone && innerHeight > innerWidth) return;
-  living?.update(dt, camera, blizzard?.active ? blizzard.windStrength : 0, catHolder, figures);
-  current?.set?.update?.(dt, gameTime);
+  // Paused, the scene is drawn as it stands and nothing in it moves on.
+  const run = !menu.paused;
+  if (run) living?.update(dt, camera, blizzard?.active ? blizzard.windStrength : 0, catHolder, figures);
+  if (run) current?.set?.update?.(dt, gameTime);
   const t0 = performance.now();
-  if (game.started) for (let i = 0; i < (testMode ? window.__speed ?? 1 : 1); i++) update(dt);
+  if (game.started && run) for (let i = 0; i < (testMode ? window.__speed ?? 1 : 1); i++) update(dt);
   updateFade(now, dt);
   // The cats' light and their samples of the cached painting, for this frame's view.
   // Under an open memory page nothing of the scene shows.
@@ -3075,8 +3350,8 @@ function chapters() {
 }
 async function begin(index) {
   const unlocked = audio.unlock();
-  // The title (or the ending) sinks into the dusk the first card stands on.
-  const sheet = [$('title'), $('ending')].find((el) => el.classList.contains('show'));
+  // The title sinks into the dusk the first card stands on.
+  const sheet = [$('title')].find((el) => el.classList.contains('show'));
   if (sheet) {
     if (sheet.classList.contains('away')) return;
     sheet.classList.add('away');
@@ -3088,17 +3363,38 @@ async function begin(index) {
   }
   game.started = true;
   $('meow').classList.add('show');
+  $('menuBtn').classList.add('show');
+  // The chapter a link named (or 重玩这一章) has done its work: a later reload of the tab offers 继续, not that chapter again.
+  if (params.has('act') && !testMode) {
+    const q = new URLSearchParams(location.search);
+    q.delete('act');
+    history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : ''));
+  }
   albumAt(index);
   clock.getDelta();
   await unlocked;
   playAct(index);
 }
-$('start').addEventListener('click', () => { unlockVideo(); begin(first); });
-$('again').addEventListener('click', () => begin(0));
 chapters();
 // Warm the first scene while the title is up, then the rest in turn.
 // The story opens on its prologue unless the link names another chapter.
 const first = clamp(Number(params.get('act') || 1) - 1, 0, ACTS.length - 1);
+const menu = initMenu({
+  audio, store, acts: ACTS, little: LITTLE,
+  chapter: () => game.index,
+  ready: () => game.started && !memory,
+  start: (index) => { unlockVideo(); begin(index); },
+  first: params.has('act') ? first : null,
+  test: testMode,
+  onPause: (on) => {
+    if (!on) return;
+    keys.clear();
+    if (press) { clearTimeout(press.hold); if (press.purred) endPurr(); press = null; }
+    // A finger that was holding the screen down (the long run, the way home) is taken as lifted.
+    if (runHold) runHold.held = false;
+    if (holding) holding.held = false;
+  }
+});
 // The title sits over the first chapter's painting (the prologue has none: the next one's).
 try { await setupAct(ACTS.slice(first).find((a) => a.scene)); } catch (e) { console.warn('场景没有载入', e); }
 $('loading').classList.add('done');
@@ -3107,15 +3403,20 @@ $('title').classList.add('show');
 if (testMode) {
   game.started = true;
   $('meow').classList.add('show');
+  $('menuBtn').classList.add('show');
   $('title').classList.remove('show');
   albumAt(first);
   playAct(first);
 }
 
 window.__game = {
+  menu, ending,
   game, body, figures, camera, D, loaded, glows, cat, scene, renderer,
   get current() { return current; },
   pickAt,
+  personAt,
+  thingAt,
+  hitAt,
   goToBeat,
   clickAt,
   callOut,

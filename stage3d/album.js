@@ -7,10 +7,18 @@
 // the paper scene up, taps its frame to watch the day, and closes the album.
 const $ = (s, el = document) => el.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Pointer to an element's own untilted CSS pixels, on a photo turned by its CSS rotate.
+const local = (el, photo, e) => {
+  const r = el.getBoundingClientRect(), t = ((parseFloat(/rotate\((-?[\d.]+)deg/.exec(photo.style.transform)?.[1]) || 0) * Math.PI) / 180;
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  return [dx * Math.cos(t) + dy * Math.sin(t) + el.offsetWidth / 2, -dx * Math.sin(t) + dy * Math.cos(t) + el.offsetHeight / 2];
+};
+// How each page's photo comes out (a page's `reveal`; rub unless it says), and the line that asks for it.
+const REVEAL = { rub: '用手指擦一擦照片，它会慢慢显出来', poke: '她在装睡。戳一戳照片', pull: '拉住箱带，把照片拉回来', curtain: '把帘子拉开', shutter: '按一下快门' };
 const PAW = '<svg viewBox="0 0 64 64"><ellipse cx="32" cy="40" rx="13" ry="11"/><ellipse cx="17" cy="26" rx="5.5" ry="7"/><ellipse cx="27" cy="18" rx="5.5" ry="7.5"/><ellipse cx="38" cy="18" rx="5.5" ry="7.5"/><ellipse cx="48" cy="26" rx="5.5" ry="7"/></svg>';
 
 export class Album {
-  // pages: [{ id, kind: 'cover'|'memory'|'later', title, photo, back, note, pop, frame, clip, stills, item, flip }]
+  // pages: [{ id, kind: 'cover'|'memory'|'later', title, photo, back, note, pop, frame, clip, stills, item, flip, reveal }]
   constructor(pages, { sound, items, hug, save, firstBack, video, wait, auto }) {
     this.pages = pages;
     this.sound = sound;
@@ -284,16 +292,14 @@ export class Album {
     this.busy = was;
   }
 
-  // The milky photo clears where the finger rubs; once most of it shows, the
-  // rest comes up by itself.
-  rub(photo) {
-    const face = $('.face', photo), img = $('img', face);
-    photo.classList.add('developed');
+  // The milky fog over a photo's picture, in canvas pixels.
+  fog(face, img) {
     const cv = document.createElement('canvas');
     cv.className = 'fog';
     face.appendChild(cv);
-    const w = img.offsetWidth, h = img.offsetHeight, dpr = Math.min(2, devicePixelRatio || 1);
-    Object.assign(cv.style, { left: img.offsetLeft + 'px', top: img.offsetTop + 'px', width: w + 'px', height: h + 'px' });
+    // A pixel over on every side: the picture's own size is not a whole number of pixels, and a hair of it showed under the fog.
+    const w = img.offsetWidth + 2, h = img.offsetHeight + 2, dpr = Math.min(2, devicePixelRatio || 1);
+    Object.assign(cv.style, { left: img.offsetLeft - 1 + 'px', top: img.offsetTop - 1 + 'px', width: w + 'px', height: h + 'px' });
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
     const g = cv.getContext('2d');
@@ -304,16 +310,38 @@ export class Album {
     g.fillRect(0, 0, cv.width, cv.height);
     for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '150,150,160'},.08)`; g.fillRect(Math.random() * cv.width, Math.random() * cv.height, 2, 2); }
     g.globalCompositeOperation = 'destination-out';
+    return { cv, g, dpr };
+  }
+
+  // A ghost finger shows the gesture until the first touch, and again after six idle seconds.
+  ghost(parent, kind) {
+    const el = document.createElement('div');
+    el.className = `ghost ${kind}`;
+    parent.appendChild(el);
+    let t = 0;
+    return {
+      touch: () => { el.classList.add('gone'); clearTimeout(t); t = setTimeout(() => el.classList.remove('gone'), 6000); },
+      stop: () => { clearTimeout(t); el.remove(); }
+    };
+  }
+
+  // The milky photo clears where the finger rubs; once most of it shows, the
+  // rest comes up by itself.
+  rub(photo) {
+    const face = $('.face', photo), img = $('img', face);
+    photo.classList.add('developed');
+    const { cv, g, dpr } = this.fog(face, img);
     const R = cv.width * 0.12, cols = 16, rows = 11, seen = new Set();
     const hand = document.createElement('div');
     hand.className = 'rubhint';
     face.appendChild(hand);
-    let last = null, sounded = 0, done = false;
+    let last = null, sounded = 0, done = false, idle = 0;
     return new Promise((resolve) => {
       const finish = () => {
         if (done) return;
         done = true;
         cleanup();
+        clearTimeout(idle);
         hand.remove();
         cv.style.transition = 'opacity 1s';
         cv.style.opacity = 0;
@@ -334,22 +362,18 @@ export class Album {
         }
         if (seen.size >= cols * rows * 0.55) finish();
       };
-      // Pointer to the photo's own (untilted) pixels.
-      const local = (e) => {
-        const r = cv.getBoundingClientRect(), tilt = ((parseFloat(photo.style.transform.replace(/[^-\d.]/g, '')) || 0) * Math.PI) / 180;
-        const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
-        const lx = dx * Math.cos(-tilt) - dy * Math.sin(-tilt), ly = dx * Math.sin(-tilt) + dy * Math.cos(-tilt);
-        return [(lx + w / 2) * dpr, (ly + h / 2) * dpr];
-      };
       let pressed = false;
       const stroke = (e) => {
-        const p = local(e);
+        const p = local(cv, photo, e).map((v) => v * dpr);
         if (last) {
           const n = Math.ceil(Math.hypot(p[0] - last[0], p[1] - last[1]) / (R * 0.35));
           for (let i = 1; i <= n; i++) brush(last[0] + ((p[0] - last[0]) * i) / n, last[1] + ((p[1] - last[1]) * i) / n);
         } else brush(...p);
         last = p;
+        // The hand that shows how goes at the first rub, and comes back if the photo is left half done.
         hand.classList.add('gone');
+        clearTimeout(idle);
+        idle = setTimeout(() => hand.classList.remove('gone'), 6000);
         const now = performance.now();
         if (now - sounded > 140) { sounded = now; this.sound?.paper(0.05); }
       };
@@ -362,6 +386,239 @@ export class Album {
       cv.addEventListener('pointercancel', up);
       const cleanup = () => { cv.removeEventListener('pointerdown', down); cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); };
       if (this.auto) (async () => { for (let i = 0; i <= 40 && !done; i++) { const u = i / 40; brush(cv.width * (0.1 + 0.8 * u), cv.height * (0.5 + 0.38 * Math.sin(u * 18))); await this.wait(0.02); } finish(); })();
+    });
+  }
+
+  // 谁先笑: she is pretending to sleep. Each poke clears a patch where the
+  // finger lands and the photo gives a little; the third wakes all of it.
+  poke(photo) {
+    const face = $('.face', photo), img = $('img', face), turn = photo.style.transform;
+    photo.classList.add('developed');
+    const { cv, g, dpr } = this.fog(face, img);
+    const hint = this.ghost(face, 'poke'), NOTES = [659.25, 783.99, 987.77], R = cv.width * 0.2;
+    let n = 0, done = false;
+    return new Promise((resolve) => {
+      const clear = (x, y) => {
+        const t0 = performance.now();
+        const grow = (now) => {
+          const k = Math.min(1, (now - t0) / 260), r = R * (0.35 + 0.65 * (1 - (1 - k) ** 3));
+          const gr = g.createRadialGradient(x, y, 0, x, y, r);
+          gr.addColorStop(0, 'rgba(0,0,0,.9)');
+          gr.addColorStop(0.55, 'rgba(0,0,0,.5)');
+          gr.addColorStop(1, 'rgba(0,0,0,0)');
+          g.fillStyle = gr;
+          g.fillRect(x - r, y - r, 2 * r, 2 * r);
+          if (k < 1 && !done) requestAnimationFrame(grow);
+        };
+        requestAnimationFrame(grow);
+      };
+      const poke = ([x, y]) => {
+        hint.touch();
+        clear(x * dpr, y * dpr);
+        this.sound?.note(NOTES[n], 0.16);
+        photo.animate([{ transform: turn }, { transform: `${turn} scale(.965)`, offset: 0.2 }, { transform: `${turn} rotate(1.4deg) scale(1.02)`, offset: 0.5 }, { transform: `${turn} rotate(-.6deg)`, offset: 0.78 }, { transform: turn }], { duration: 560, easing: 'ease-out' });
+        if (++n === 1) this.prompt('再戳一戳');
+        if (n < 3) return;
+        done = true;
+        cv.removeEventListener('pointerdown', down);
+        hint.stop();
+        cv.style.transition = 'opacity 1s';
+        cv.style.opacity = 0;
+        setTimeout(() => { cv.remove(); resolve(); }, 1000);
+      };
+      const down = (e) => { e.preventDefault(); e.stopPropagation(); if (e.isPrimary && !done) poke(local(cv, photo, e)); };
+      cv.addEventListener('pointerdown', down);
+      if (this.auto) (async () => { for (const [x, y] of [[0.4, 0.4], [0.6, 0.55], [0.5, 0.5]]) { await this.wait(0.3); if (!done) poke([(x * cv.width) / dpr, (y * cv.height) / dpr]); } })();
+    });
+  }
+
+  // 电脑城: the photo is out past the page's edge on its luggage strap. The
+  // player pulls it home; it comes with a little weight, developing as it comes.
+  pull(photo) {
+    const book = this.left.parentNode, turn = photo.style.transform, img = $('img', photo);
+    const pw = this.left.clientWidth, T = pw * 0.69, L = pw * 0.17, size = Math.max(44, pw * 0.1);
+    const strap = document.createElement('div'), grip = document.createElement('div');
+    strap.className = 'strap';
+    strap.style.setProperty('--s', Math.max(10, pw * 0.036) + 'px');
+    grip.className = 'buckle';
+    Object.assign(grip.style, { width: size + 'px', height: size + 'px' });
+    book.append(strap, grip);
+    const hint = this.ghost(grip, 'tug');
+    photo.style.transition = img.style.transition = 'none';
+    photo.style.touchAction = 'none';
+    let hx = 0, px = 0, to = null, grab = null, finishing = false, sounded = 0;
+    const draw = () => {
+      const k = px / T;
+      photo.style.transform = `translateX(${px - T}px) ${turn}`;
+      img.style.filter = `grayscale(${1 - k}) brightness(${1.9 - 0.9 * k}) contrast(${0.5 + 0.5 * k}) blur(${3 * (1 - k)}px)`;
+      img.style.opacity = 0.85 + 0.15 * k;
+      const b = book.getBoundingClientRect(), r = photo.getBoundingClientRect();
+      const x0 = r.right - b.left, y = r.top + r.height / 2 - b.top, x1 = x0 + L + hx - px;
+      Object.assign(strap.style, { left: x0 - 10 + 'px', top: y + 'px', width: x1 - x0 + 10 + 'px' });
+      Object.assign(grip.style, { left: x1 + 'px', top: y + 'px' });
+    };
+    const els = [grip, strap, photo];
+    return new Promise((resolve) => {
+      let last = performance.now();
+      const tick = (now) => {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        if (grab === null && to !== null) hx += (to - hx) * (1 - Math.exp(-dt * 8));
+        px += (hx - px) * (1 - Math.exp(-dt * (finishing ? 5 : 7)));
+        if (finishing && T - px < 1.5) return land();
+        draw();
+        requestAnimationFrame(tick);
+      };
+      const land = () => {
+        px = T;
+        draw();
+        this.sound?.thud();
+        photo.animate([{ transform: `translateX(5px) ${turn}` }, { transform: `translateX(-2px) ${turn}` }, { transform: turn }], { duration: 320, easing: 'ease-out' });
+        strap.style.opacity = grip.style.opacity = 0;
+        img.removeAttribute('style');
+        photo.classList.add('developed');
+        photo.style.transform = turn;
+        setTimeout(() => { photo.style.transition = photo.style.touchAction = ''; strap.remove(); grip.remove(); resolve(); }, 700);
+      };
+      const finish = () => {
+        finishing = true;
+        grab = null;
+        to = T;
+        grip.classList.remove('held');
+        hint.stop();
+        for (const el of els) { el.removeEventListener('pointerdown', down); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); }
+        this.sound?.paper(0.2);
+      };
+      const down = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.isPrimary || finishing) return;
+        grab = e.clientX - hx;
+        to = null;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        grip.classList.add('held');
+        hint.touch();
+        this.sound?.tap(false, 0.25);
+      };
+      const move = (e) => {
+        if (grab === null || !e.isPrimary) return;
+        const nx = clamp(e.clientX - grab, 0, T), now = performance.now();
+        if (Math.abs(nx - hx) > 1 && now - sounded > 160) { sounded = now; this.sound?.paper(0.05); }
+        hx = nx;
+        hint.touch();
+        if (hx >= T * 0.7) finish();
+      };
+      const up = (e) => {
+        if (grab === null || !e.isPrimary) return;
+        grab = null;
+        grip.classList.remove('held');
+        hint.touch();
+        to = hx * 0.8;
+        if (hx > 4) this.sound?.paper(0.12);
+      };
+      for (const el of els) { el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); }
+      draw();
+      requestAnimationFrame(tick);
+      if (this.auto) setTimeout(finish, 500);
+    });
+  }
+
+  // 周五: the fitting room's curtain hangs over the photo. Drawn aside, both
+  // halves open with the finger and bunch at the sides; far enough, they swish open.
+  curtain(photo) {
+    const face = $('.face', photo), img = $('img', face);
+    img.style.transition = 'none';
+    photo.classList.add('developed');
+    const drape = document.createElement('div');
+    drape.className = 'drape';
+    drape.innerHTML = '<i class="l"></i><i class="r"></i><b></b>';
+    Object.assign(drape.style, { left: img.offsetLeft + 'px', top: img.offsetTop + 'px', width: img.offsetWidth + 'px', height: img.offsetHeight + 'px' });
+    face.appendChild(drape);
+    img.offsetWidth;
+    img.style.transition = '';
+    const halves = drape.querySelectorAll('i'), hint = this.ghost(drape, 'part');
+    let o = 0, o0 = 0, x0 = null, done = false, sounded = 0;
+    const set = (v) => { o = v; for (const h of halves) h.style.width = 50 - 42 * v + '%'; };
+    return new Promise((resolve) => {
+      const open = () => {
+        done = true;
+        x0 = null;
+        hint.stop();
+        drape.removeEventListener('pointerdown', down); drape.removeEventListener('pointermove', move); drape.removeEventListener('pointerup', up); drape.removeEventListener('pointercancel', up);
+        for (const h of halves) h.style.transition = 'width .45s cubic-bezier(.3,.6,.3,1)';
+        set(1);
+        this.sound?.paper(0.45);
+        setTimeout(() => { drape.style.transition = 'opacity .5s'; drape.style.opacity = 0; }, 350);
+        setTimeout(() => { drape.remove(); img.removeAttribute('style'); resolve(); }, 900);
+      };
+      const sway = (d) => { for (const [i, h] of halves.entries()) h.animate([{ transform: 'skewX(0)' }, { transform: `skewX(${(i ? -d : d)}deg)` }, { transform: 'skewX(0)' }], { duration: 500, easing: 'ease-out' }); };
+      const down = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.isPrimary || done) return;
+        x0 = local(drape, photo, e)[0];
+        o0 = o;
+        drape.setPointerCapture?.(e.pointerId);
+        for (const h of halves) h.style.transition = 'none';
+        hint.touch();
+        sway(2);
+        this.sound?.paper(0.08);
+      };
+      const move = (e) => {
+        if (x0 === null || !e.isPrimary) return;
+        const dx = Math.abs(local(drape, photo, e)[0] - x0), now = performance.now();
+        set(clamp(o0 + dx / (drape.offsetWidth * 0.42), o0, 1));
+        hint.touch();
+        if (dx > 3 && now - sounded > 150) { sounded = now; this.sound?.paper(0.05); }
+        if (o > 0.65) open();
+      };
+      const up = (e) => {
+        if (x0 === null || !e.isPrimary) return;
+        x0 = null;
+        hint.touch();
+        sway(-3);
+      };
+      drape.addEventListener('pointerdown', down);
+      drape.addEventListener('pointermove', move);
+      drape.addEventListener('pointerup', up);
+      drape.addEventListener('pointercancel', up);
+      if (this.auto) setTimeout(open, 500);
+    });
+  }
+
+  // 甜爱路 (the account: 她拍照的时候很开心). The viewfinder shows the picture dim;
+  // one press of the shutter, a flash, and it comes up by itself.
+  shutter(photo) {
+    const face = $('.face', photo), img = $('img', face);
+    Object.assign(img.style, { transition: 'none', filter: 'brightness(.55) saturate(.5) blur(2.5px)', opacity: 1 });
+    photo.classList.add('developed');
+    const finder = document.createElement('div'), btn = document.createElement('div');
+    finder.className = 'finder';
+    finder.innerHTML = '<i></i><i></i><i></i><i></i><s></s><u></u>';
+    Object.assign(finder.style, { left: img.offsetLeft + 'px', top: img.offsetTop + 'px', width: img.offsetWidth + 'px', height: img.offsetHeight + 'px' });
+    btn.className = 'shutterbtn';
+    face.append(finder, btn);
+    const hint = this.ghost(btn, 'press');
+    return new Promise((resolve) => {
+      const fire = (e) => {
+        e?.preventDefault();
+        e?.stopPropagation();
+        if (e && !e.isPrimary) return;
+        photo.removeEventListener('pointerdown', fire);
+        hint.stop();
+        btn.classList.add('down');
+        this.sound?.shutter();
+        $('u', finder).animate([{ opacity: 0.95 }, { opacity: 0.95, offset: 0.2 }, { opacity: 0 }], { duration: 600, easing: 'ease-out', fill: 'forwards' });
+        setTimeout(() => {
+          img.style.transition = 'filter 1.1s ease-out';
+          img.style.filter = 'brightness(1) saturate(1) blur(0)';
+          finder.style.opacity = btn.style.opacity = 0;
+        }, 260);
+        setTimeout(() => { this.sound?.note(1318.51, 0.12); }, 1250);
+        setTimeout(() => { finder.remove(); btn.remove(); img.removeAttribute('style'); resolve(); }, 1500);
+      };
+      photo.addEventListener('pointerdown', fire);
+      if (this.auto) setTimeout(fire, 500);
     });
   }
 
@@ -493,8 +750,9 @@ export class Album {
   async fill(p) {
     this.left.innerHTML = this.head(p) + this.photoHTML(p, false) + this.keepHTML(p) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}" style="opacity:0;transition:opacity 1.6s">${p.note}</div>`;
     const ph = $('.photo', this.left);
-    this.prompt('用手指擦一擦照片，它会慢慢显出来');
-    await this.rub(ph);
+    const how = p.reveal || 'rub';
+    this.prompt(REVEAL[how]);
+    await this[how](ph);
     ph.onclick = () => this.tapPhoto(p, ph);
     $('.pg-note', this.left).style.opacity = 1;
     this.prompt('把右边的纸景往上拉起来');

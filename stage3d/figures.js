@@ -527,6 +527,19 @@ export class Figures {
     return f.pos.clone().addScaledVector(right, (x * c - y * n) * f.height).add(V(0, (x * n + y * c) * f.height, 0)).addScaledVector(out, offset[2] * f.height);
   }
 
+  // Whether a point of a standee's card (the mesh's own uv) has paint under it in the drawing it
+  // shows now, or within a fingertip of it.
+  painted(f, uv) {
+    const { data, width, height } = f.tex.image, c = f.U.cell.value;
+    if (!data) return true;
+    const x = (c.x + uv.x * c.z) * width, y = (c.y + uv.y * c.w) * height, m = Math.max(2, Math.round((height * c.w) / 40));
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const px = clamp(Math.floor(x + i * m), 0, width - 1), py = clamp(Math.floor(y + j * m), 0, height - 1);
+      if (data[(py * width + px) * 4 + 3] > 60) return true;
+    }
+    return false;
+  }
+
   // The world placement of a card a little larger than the standee's picture,
   // as a transform of the unit square: what the backdrop renders in its place.
   card(f) {

@@ -48,22 +48,44 @@ export class GameAudio {
     this.loops = {};
     this.tracks = {};
     this.ducked = false;
+    this.muted = false;
+    this.paused = false;
+    this.volume = { music: 1, sfx: 1 };
+    // A phone tab in the background would otherwise play the music on.
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) { this.ctx.suspend().catch(() => {}); this.uiCtx.suspend().catch(() => {}); } else this.wake();
+    });
+    // Back in front, a phone may keep the sound asleep until it is touched: the next touch wakes it.
+    addEventListener('pointerdown', () => { if (this.ctx && !document.hidden) this.wake(); }, true);
+  }
+
+  // The sound runs again, as far as it should: the game's own stays asleep under a pause.
+  wake() {
+    if (this.uiCtx.state === 'suspended') this.uiCtx.resume().catch(() => {});
+    if (!this.paused && this.ctx.state === 'suspended') return this.ctx.resume().catch(() => {});
   }
 
   async unlock() {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') await this.ctx.resume().catch(() => {});
-      return;
-    }
+    if (this.ctx) return this.wake();
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
     this.ctx = new Context();
+    // Effects and voices go through master, the music through musicBus (the
+    // duck) and its own volume; both meet in out (mute, the pause's dip).
+    this.out = this.ctx.createGain();
+    this.out.connect(this.ctx.destination);
     this.master = this.ctx.createGain();
-    this.master.gain.value = this.enabled ? 0.9 : 0;
-    this.master.connect(this.ctx.destination);
+    this.master.connect(this.out);
     this.musicBus = this.ctx.createGain();
     this.musicBus.gain.value = 1;
-    this.musicBus.connect(this.master);
+    this.musicVolume = this.ctx.createGain();
+    this.musicBus.connect(this.musicVolume).connect(this.out);
+    // The pause sheet's own paper and buttons, on a context of their own: the game's sleeps under a pause.
+    this.uiCtx = new Context();
+    this.uiBus = this.uiCtx.createGain();
+    this.uiBus.connect(this.uiCtx.destination);
+    this.level(0);
     if (window.CatVoices && window.CatRecordings) this.voices = new window.CatVoices(this.ctx, this.master, window.CatRecordings);
     const load = async (url) => this.ctx.decodeAudioData(await (await fetch(url)).arrayBuffer());
     await Promise.all(Object.entries(FILES).map(async ([k, url]) => {
@@ -128,10 +150,46 @@ export class GameAudio {
     this.musicBus.gain.setTargetAtTime(on ? 0.35 : 1, this.ctx.currentTime, 0.6);
   }
 
+  // `kind` 'music' or 'sfx', 0..1, heard on a square curve (half way is a quarter of the power, as the ear expects).
+  setVolume(kind, v) {
+    this.volume[kind] = Math.max(0, Math.min(1, v));
+    this.level();
+  }
+  setMuted(on) {
+    this.muted = Boolean(on);
+    this.enabled = !this.muted;
+    this.level();
+  }
   toggle() {
-    this.enabled = !this.enabled;
-    if (this.ctx) this.master.gain.setTargetAtTime(this.enabled ? 0.9 : 0, this.ctx.currentTime, 0.05);
+    this.setMuted(!this.muted);
     return this.enabled;
+  }
+  // While the game is paused its sound stands still with it: it dips out, then its context sleeps, so
+  // the music is where it was on resume (the ending's tune plays once and must not run out under a pause).
+  setPaused(on) {
+    this.paused = Boolean(on);
+    if (!this.ctx) return;
+    clearTimeout(this.sleep);
+    this.level(on ? 0.06 : 0.15);
+    if (on) this.sleep = setTimeout(() => { if (this.paused) this.ctx.suspend().catch(() => {}); }, 300);
+    else this.wake();
+  }
+  level(tau = 0.05) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, set = (p, v, at = t) => (tau ? p.setTargetAtTime(v, at, tau) : p.setValueAtTime(v, at));
+    set(this.out.gain, this.muted || this.paused ? 0 : 1);
+    set(this.master.gain, 0.9 * this.volume.sfx ** 2);
+    set(this.musicVolume.gain, 0.9 * this.volume.music ** 2);
+    set(this.uiBus.gain, this.muted ? 0 : 0.9 * this.volume.sfx ** 2, this.uiCtx.currentTime);
+  }
+  // One of the sounds above for the pause sheet's own paper and buttons, heard while the game's sound
+  // sleeps: every sound is made on `ctx` into `master`, so the sheet's context and bus stand in for
+  // them for that one call (with a noise store of their own).
+  ui(sound, ...args) {
+    if (!this.uiCtx) return;
+    const game = [this.ctx, this.master, this.noiseBufs];
+    [this.ctx, this.master, this.noiseBufs] = [this.uiCtx, this.uiBus, this.uiNoise];
+    try { this[sound](...args); } finally { this.uiNoise = this.noiseBufs; [this.ctx, this.master, this.noiseBufs] = game; }
   }
 
   play(name, gain = 0.8, rate = 1) {
@@ -450,6 +508,23 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.04);
     n.connect(f).connect(g).connect(this.master);
     n.start(t0, Math.random() * 0.3, 0.06);
+  }
+
+  // A camera's shutter: two dry clicks close together, the mirror up and down.
+  shutter(gain = 0.3) {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    for (const [at, fq, a] of [[0, 3200, 1], [0.07, 1900, 0.7]]) {
+      const n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      n.buffer = this.noise(0.45);
+      f.type = 'bandpass';
+      f.Q.value = 1.2;
+      f.frequency.value = fq;
+      g.gain.setValueAtTime(gain * a, t0 + at);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.035);
+      n.connect(f).connect(g).connect(this.master);
+      n.start(t0 + at, 0, 0.05);
+    }
   }
 
   // A small bright chime: a thing settling into the album.

@@ -51,22 +51,22 @@ export const PAGES = [
   { id: 'cover', kind: 'cover' },
   { id: 'meet', kind: 'memory', title: '第一次见面', photo: R + 'hand-1.webp', pop: R + 'pop-meet.webp', frame: [0.255, 0.297, 0.451, 0.512], clip: CLIP('meet'), item: null,
     note: '妹妹扒着笼门，哥哥躲在后面。两个人蹲在笼子前看了很久，选中了胆小的哥哥。✎ 碰两下，是这本相册给它们编的暗号。' },
-  { id: 'pretend', kind: 'memory', title: '谁先笑', photo: R + 'knead-1.webp', pop: R + 'pop-pretend.webp', frame: [0.281, 0.234, 0.419, 0.453], clip: CLIP('pretend'), item: 'quilt', tilt: 2,
+  { id: 'pretend', kind: 'memory', reveal: 'poke', title: '谁先笑', photo: R + 'knead-1.webp', pop: R + 'pop-pretend.webp', frame: [0.281, 0.234, 0.419, 0.453], clip: CLIP('pretend'), item: 'quilt', tilt: 2,
     note: '谁先到家，谁就先躺下装睡。另一个人戳一戳，或者盯着等对方先笑。两个人都装过。',
     back: '谁先笑，谁就输了。' },
-  { id: 'computer', kind: 'memory', title: '电脑城', photo: R + 'cart-2.webp', pop: R + 'pop-computer.webp', frame: [0.3, 0.44, 0.4, 0.34], clip: CLIP('computer'), item: 'strap', tilt: -1.5,
+  { id: 'computer', kind: 'memory', reveal: 'pull', title: '电脑城', photo: R + 'cart-2.webp', pop: R + 'pop-computer.webp', frame: [0.3, 0.44, 0.4, 0.34], clip: CLIP('computer'), item: 'strap', tilt: -1.5,
     note: '她陪他和朋友去电脑城，支持他买下了当时配置最好的那台。两个人一起把它拉回了家。',
     back: '是你让我买下的。' },
   { id: 'winter', kind: 'memory', title: '冬天的晚上', photo: R + 'sleeve-1.webp', pop: R + 'pop-winter.webp', frame: [0.302, 0.387, 0.378, 0.402], clip: CLIP('quilt'), item: 'yarn', tilt: 1.5,
     note: '林林把它带回家。冬天的晚上，总把它抱在怀里。那时候它才这么小。',
     back: '它那时候才这么小。' },
-  { id: 'friday', kind: 'memory', title: '周五', photo: R + 'green-1.webp', pop: R + 'pop-friday.webp', frame: [0.3, 0.1, 0.27, 0.56], clip: CLIP('skirt'), item: 'sequin', tilt: -2.5,
+  { id: 'friday', kind: 'memory', reveal: 'curtain', title: '周五', photo: R + 'green-1.webp', pop: R + 'pop-friday.webp', frame: [0.3, 0.1, 0.27, 0.56], clip: CLIP('skirt'), item: 'sequin', tilt: -2.5,
     note: '他特意请了周五的假，陪她去逛奥特莱斯。那天她穿了一条好看的裙子，整个下午都很开心。',
     back: '那条裙子很好看。' },
   { id: 'hotel', kind: 'memory', title: '说买榴莲的那次', photo: R + 'hotel-1.webp', pop: R + 'pop-hotel.webp', frame: [0.318, 0.312, 0.344, 0.355], clip: CLIP('suitcase'), item: 'tag', tilt: 2,
     note: '有一回，她生气拎着行李去了酒店。他追了过去，说给她买榴莲，她就不气了。',
     back: '说好的榴莲。' },
-  { id: 'tianai', kind: 'memory', title: '甜爱路', photo: R + 'gold-1.webp', pop: R + 'pop-tianai.webp', frame: [0.3, 0.16, 0.4, 0.58], stills: [R + 'gold-1.webp', R + 'gold-2.webp'], item: 'booklet', tilt: -1,
+  { id: 'tianai', kind: 'memory', reveal: 'shutter', title: '甜爱路', photo: R + 'gold-1.webp', pop: R + 'pop-tianai.webp', frame: [0.3, 0.16, 0.4, 0.58], stills: [R + 'gold-1.webp', R + 'gold-2.webp'], item: 'booklet', tilt: -1,
     note: '在上海虹口甜爱路领证。她拍照的时候很开心。他看起来有点拘谨，其实心里也一样高兴。',
     back: '其实那天我也很高兴。' },
   // (No clip: the ride home was drawn from the account, never filmed. The metro reunion is the station's memory.)
@@ -381,10 +381,50 @@ const BLIZZARD = {
   gustEvery: [7, 9],
   clumpEvery: [1.9, 2.8]
 };
+// At the head of the bed, the window: it sits and looks out (the filmed look up).
+const lookOut = async (d) => {
+  const drawn = d.needAtlas(['extra']);
+  d.face(HD(12.4, -0.3, 1.2));
+  await drawn;
+  d.pose('lookup');
+  await d.wait(4.4);
+};
 // Wu's head on the pillow, for what he says in bed.
 const WU_HEAD = [1.95, 0.98, -3.78];
 
 const rest = (seconds) => async (d) => { d.pose('rest'); d.purr(true); await d.wait(seconds); };
+
+// The cat's own small doings (LITTLE below), beside the story's beats.
+// Beside someone: it sits down facing them and looks up (the filmed sit and
+// look); they give a small nod. It gets up the way it sat down.
+// (`who`: null beside a shadow, which gives no nod.)
+const sitBy = (who, at) => async (d) => {
+  const drawn = d.needAtlas(['rest', 'extra']);
+  d.face(at);
+  await d.wait(0.3);
+  await drawn;
+  d.pose('scrub', { act: 'sitdown', from: 'standing', to: 'seated' });
+  await d.wait(2.3);
+  d.pose('lookup');
+  await d.wait(1.3);
+  if (who) d.nod(who);
+  d.heart();
+  d.purr(true);
+  await d.wait(3.4);
+  d.purr(false);
+  d.pose('scrub', { act: 'sitdown', from: 'seated', to: 'standing', rate: 1.4 });
+  await d.wait(1.6);
+};
+// On the sofa beside him: it kneads, then settles.
+const sofaTime = async (d) => {
+  d.nod('wu');
+  d.pose('knead');
+  await d.wait(3.5);
+  d.pose('rest');
+  d.purr(true);
+  await d.wait(4);
+  d.purr(false);
+};
 
 // The cage (sets.js CAGE, metres from the painter's eye): where the kittens,
 // the hand and the eyes in the little house are, from the 2D game's places.
@@ -454,6 +494,8 @@ const LAMPS = [
   { id: 'candle', at: [-2.97, 0.52, -2.84], color: 'rgba(255,206,130,0.95)', size: 0.12, strength: 0.9, flicker: 0.25, lamp: 0.9 },
   { id: 'bedroom', at: [-7.08, 2.27, -8.29], color: 'rgba(255,214,160,0.85)', size: 0.22, strength: 0.6, lamp: 2.0 }
 ];
+// Beside Lin on the rug (she sits at HD(4.6, 0.05)), clear of the bowls.
+const LIN_AT = HD(4.6, 0.05), LIN_SIDE = HD(4.6, 0.5), SOFA_AT = HD(3.7, -1.62, 0.46);
 const SEATED = [
   { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5168, 0.967], shadow: 0.45 },
   { id: 'lin', src: 'people/lin-sofa.webp', frames: SOFA, at: HD(4.6, 0.05), height: 0.78, anchor: [0.5321, 0.9662], shadow: 0.5, block: { r: 0.22, h: 0.8 } }
@@ -489,18 +531,19 @@ const knock = (d, t, at) => twoTaps(d, t, at);
 // album as the story would have left it.
 export const ACTS = [
   // ------------------------------------------------------------ 序
-  // Black. Two soft taps sound, and nobody answers yet.
+  // Black. The player taps twice, and nobody answers yet.
   {
     id: 'prologue',
     chapter: '序',
     title: '',
     scene: null,
     async script(d) {
-      await d.wait(1.6);
-      d.call(1);
-      await d.wait(0.5);
-      d.call(2);
-      await d.wait(2.2);
+      await d.wait(1.4);
+      // The first thing the player does is the story's signal, in the dark; then the silence after it.
+      const t = d.target({ screen: [0.5, 0.48] }, { ring: 36, over: true, word: '碰两下' });
+      await d.touchTwice(t, async (n) => { d.call(n); await d.wait(n === 1 ? 0.25 : 0.5); });
+      d.untarget(t);
+      await d.wait(2.8);
     }
   },
 
@@ -673,6 +716,8 @@ export const ACTS = [
       await d.grow('young', 0.01);
       d.place([0.55, 0.064, -2.3], 1.6);
       await d.uncard();
+      // The sun on the rug: its own to lie in, from now on.
+      d.extra({ id: 'sun', little: 'sun', again: true, verb: '晒太阳', at: [-0.68, 0.064, -2.48], radius: 0.25, run: async (dd) => { await rest(5.5)(dd); dd.purr(false); } });
       await d.thing('strap', { item: 'strap', at: [-0.62, 0.45, -4.6], height: 0.07, stand: [-0.44, 0.45, -4.53] });
       await d.fetch(['strap'], '凳子上搭着一根箱带');
       await d.put('computer', 'strap');
@@ -682,6 +727,8 @@ export const ACTS = [
       await d.grow('adult', 0.01);
       d.place([0.3, 0.064, -2.2], 1.6);
       await d.uncard();
+      // Her shadow on the wall by the bed, now that it can get up there: it sits at the bed's far edge, facing it.
+      d.extra({ id: 'shadow', little: 'shadow', again: true, verb: '挨着她的影子坐一会儿', at: [1.36, 0.47, -4.3], label: [0.85, 0.95, -5.6], radius: 0.25, dy: 0.3, run: sitBy(null, [0.85, 0.5, -5.62]) });
       await d.thing('quilt', { item: 'quilt', at: [1.34, 0.51, -3.47], height: 0.1, stand: [1.12, 0.5, -3.56] });
       await d.fetch(['quilt'], '床上翘起一角被子');
       await d.put('pretend', 'quilt');
@@ -736,17 +783,21 @@ export const ACTS = [
         ['ticket', { item: 'ticket', at: HD(3.95, 1.38), height: 0.06, stand: HD(3.8, 1.2) }, 'station', '门口落了一张车票']
       ];
       for (const [id, spec] of things) await d.thing(id, spec);
+      // The two of them, and the window, are the cat's to go to as well, as often as it likes.
+      d.extra({ id: 'lin', little: 'lin', again: true, verb: '挨着她坐一会儿', at: LIN_SIDE, radius: 0.2, run: sitBy('lin', LIN_AT) });
+      d.extra({ id: 'sofa', little: 'sofa', again: true, verb: '跳上沙发', at: SOFA_AT, radius: 0.3, dy: 0.25, run: sofaTime });
+      d.extra({ id: 'window', little: 'window', again: true, verb: '看看窗外', at: BED_HEAD, radius: 0.3, dy: 0.3, run: lookOut });
       const left = new Set(things.map((t) => t[0]));
       while (left.size) {
-        const next = things.find((t) => left.has(t[0]));
-        const got = await d.fetch([...left], `${next[3]}（发光的都可以点）`);
+        const n = left.size;
+        const got = await d.fetch([...left], n === things.length ? '屋里有五样发光的东西，先点哪样都行' : n === 1 ? '还剩最后一样' : `还剩 ${n} 样`);
         left.delete(got);
         const t = things.find((x) => x[0] === got);
         await d.put(t[2], t[1].item);
         if (got === 'tag') {
           // The durian he promised: the cat sniffs it and backs away.
           await d.add('durian', { src: 'album/items/durian.webp', at: HD(2.55, 1.2), height: 0.13, shadow: 0.4, block: { r: 0.09, h: 0.15 } });
-          d.extra({ id: 'durian', verb: '闻一闻', at: HD(2.4, 0.95), label: HD(2.55, 1.2, 0.15), radius: 0.22, async run(dd) {
+          d.extra({ id: 'durian', little: 'durian', verb: '闻一闻', at: HD(2.4, 0.95), label: HD(2.55, 1.2, 0.15), radius: 0.22, async run(dd) {
             dd.face(HD(2.55, 1.2));
             dd.pose('scrub', { act: 'sniff', from: 'reach', to: 'done' });
             await dd.wait(3.3);
@@ -851,6 +902,7 @@ export const ACTS = [
     async script(d) {
       d.snowAmount(0);
       d.hint('按住屏幕不放，它就一直往前跑');
+      d.pageNames(true);
       d.runHold(true);
       const set = d.set;
       let said = false;
@@ -859,8 +911,9 @@ export const ACTS = [
         const k = Math.min(1, Math.max(0, x / set.snowStart));
         d.wind(0.2 + 0.6 * k);
         d.whiteWash(Math.min(1, Math.max(0, (x - (set.snowStart - 6)) / 6)) * 0.8);
+        // Once it is running the hint has done its work (the pages' names take the top of the picture).
+        if (!said && x > 1.5) { said = true; d.hint(''); }
         if (x > set.snowStart - 0.6) {
-          if (!said) { said = true; d.hint(''); }
           const into = x - set.snowStart;
           d.snowAmount(Math.min(1, Math.max(0, (into + 0.6) / 2)));
           d.gait('shiver');
@@ -1140,22 +1193,15 @@ export const ACTS = [
         { id: 'h-bowl', text: '吃饭', hint: '', verb: '吃饭', at: ahead(BOWL_AT, -0.2), radius: 0.35, run: useProp('bowl', BOWL_AT, 'eat', 5.2) },
         { id: 'h-water', text: '喝水', hint: '', verb: '喝水', at: ahead(WATER_AT, -0.2), radius: 0.35, run: useProp('water', WATER_AT, 'drink', 5.2) },
         { id: 'h-tray', text: '刨猫砂', hint: '', verb: '刨猫砂', at: ahead(TRAY_AT, -0.2), radius: 0.35, run: useProp('tray', TRAY_AT, 'dig', 7.1) },
-        {
-          id: 'h-sofa', text: '上沙发，挨着他踩一踩', hint: '', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25,
-          async run(dd) {
-            dd.pose('knead');
-            await dd.wait(3.5);
-            dd.pose('rest');
-            dd.purr(true);
-            await dd.wait(4);
-            dd.purr(false);
-          }
-        },
+        { id: 'h-sofa', text: '上沙发，挨着他踩一踩', hint: '', verb: '跳上沙发', at: SOFA_AT, radius: 0.3, dy: 0.25, run: sofaTime },
         { id: 'h-bed', text: '去卧室的床上躺一会儿', hint: '', verb: '跳上床', at: HD(9.75, -0.15, 0.62), radius: 0.4, dy: 0.3, run: async (dd) => { await rest(5)(dd); dd.purr(false); } }
       ];
       d.today(things.map((t) => [t.id, t.text]));
+      d.extra({ id: 'lin', little: 'lin', again: true, verb: '挨着她坐一会儿', at: LIN_SIDE, radius: 0.2, run: sitBy('lin', LIN_AT) });
+      d.extra({ id: 'window', little: 'window', again: true, verb: '看看窗外', at: BED_HEAD, radius: 0.3, dy: 0.3, run: lookOut });
       const left = new Set(things.map((t) => t.id));
-      let hint = '右上角是它今天想做的事。先做哪件都行，点一下就过去';
+      // (No longer than this: on a phone the slip of a small doing comes down beside the hint.)
+      let hint = '右上角是它今天想做的事，先做哪件都行';
       while (left.size) {
         // What is not done yet leads the way; what is done can be done again whenever it likes.
         const open = things.filter((t) => left.has(t.id)).map((t) => ({ ...t, hint }));
@@ -1172,7 +1218,7 @@ export const ACTS = [
       d.grade('evening', 3);
       d.say('天慢慢黑了。', 3.2);
       await d.wait(3.6);
-      await d.beat({ id: 'h-sofa', hint: '回沙发，到他们身边去', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25 });
+      await d.beat({ id: 'h-night', hint: '回沙发，到他们身边去', verb: '跳上沙发', at: SOFA_AT, radius: 0.3, dy: 0.25 });
       d.busy(true);
       d.today(null);
       d.pose('knead');
@@ -1203,15 +1249,37 @@ export const CALLS = {
 // A person tapped stands for these beats and extras: tapping her takes the
 // cat to whichever of them is open now. Things are found by where they are.
 export const TAPS = {
-  sister: ['paw', 'goodbye'],
-  hand: ['hand'],
-  lin: ['arrive', 'lin', 'unanswered', 'door', 'h-sofa'],
-  wu: ['desk', 'bed', 'h-sofa'],
-  box: ['computer'],
+  // (At the day's end either of them stands for the way back to the sofa; before it, Lin is her own to sit by.)
+  lin: ['h-night', 'lin'],
+  wu: ['sofa', 'h-sofa', 'h-night'],
   bowl: ['h-bowl'],
   water: ['h-water'],
   tray: ['h-tray']
 };
+
+// The cat's own small doings, beside the story: each is noted once, with a
+// paw print, when it first happens (game.js foundLittle), and the menu keeps
+// the list. `act`: the chapter it can first be done in.
+export const LITTLE = [
+  { id: 'purr', act: 'grow', text: '被摸得打起了呼噜' },
+  { id: 'sun', act: 'grow', text: '在地毯的太阳里睡了一会儿' },
+  { id: 'shadow', act: 'grow', text: '挨着墙上她的影子坐了一会儿' },
+  { id: 'called', act: 'visit', text: '叫了一声，林林应了' },
+  { id: 'lin', act: 'visit', text: '挨着林林坐了一会儿' },
+  { id: 'sofa', act: 'visit', text: '跳上沙发，挨着他踩了踩' },
+  { id: 'durian', act: 'visit', text: '闻了闻榴莲，不喜欢' },
+  { id: 'window', act: 'visit', text: '在床头看了一会儿窗外' }
+];
+
+// A word of help the first time there is something new to try, shown once
+// ever. `acts`: the chapters it may come up in; `who`: only while this person
+// is in the room; `touch`: the wording for a finger; `nudge`: the id of a
+// button that beats with it.
+export const TIPS = [
+  { id: 'pet', acts: ['grow', 'visit', 'house'], text: '按住鼠标，在小猫身上来回划：摸摸它', touch: '手指在小猫身上来回划：摸摸它' },
+  { id: 'people', acts: ['visit', 'house'], who: 'lin', text: '林林和吴，也可以点' },
+  { id: 'meow', acts: ['visit', 'house'], who: 'lin', text: '右下角的圆钮：叫他们一声', nudge: 'meow' }
+];
 
 // What the paws walk on, for the sound of each step: boxes in the scene
 // (first match wins), else the scene's ground. Measured like the beats.
