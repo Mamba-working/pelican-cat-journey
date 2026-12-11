@@ -1,0 +1,33 @@
+stage3d/album.css
+  s_ffec89ee30eca3::t_3f5059584e5a87 100-102,107-108,112
+stage3d/backdrop.js
+  s_ffec89ee30eca3::t_8cf6ec71b586f6 325-326,339-352
+stage3d/figures.js
+  s_ffec89ee30eca3::t_6af1f0d287d82e 68-71,196-202,239-256,312,367-373,426,513,598-602,604-609,616-618
+stage3d/game.js
+  s_ffec89ee30eca3::t_b0aa5e44823e85 87,272-302,344-359,556-572,585-595,1297,1314-1320,1526,1528,1539-1540,1547,1564,1581-1583,1589,1592,1596,1766-1768,1829,2681-2690,2701-2704,2708-2714,2912
+stage3d/sets.js
+  s_ffec89ee30eca3::t_7f6e0301e64e95 21-47,165-167,223-227,265
+stage3d/spritecat.js
+  s_ffec89ee30eca3::t_91b15e05a9a3d9 36-38,40-41,48-50,74-76,81-90,95-97,141,143-144,160-177,219-274,325-333,347-348,361-373,393-398,482-504,538,550,552-565,601-603,605-606,610-615,628-637,640-646,651-655
+stage3d/sprites/atlas/cat.json
+  s_ffec89ee30eca3::t_ae3aad13774e79 1
+stage3d/story.js
+  s_ffec89ee30eca3::t_c969621e8e28ad 6-10,12-14,426-427,429-431,577,607,783,819-820,903,942
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "a65b3ddc3dcbae2a3be7ff4680c73d7a57a2315f",
+  "prompts": {},
+  "sessions": {
+    "s_ffec89ee30eca3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "673309b7-3f0b-4821-8c25-969319e586ba",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
