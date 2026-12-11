@@ -749,7 +749,7 @@ const IDLES = {
   loaf: { dur: [10, 18], cool: 16 },
   lick: { dur: [3.5, 6], cool: 12 },
   yawn: { dur: [3.1, 3.5], cool: 24 },
-  stretch: { dur: [3.3, 3.8], cool: 18 }
+  stretch: { dur: [4.3, 4.5], cool: 18 }
 };
 // What may come next, by weight; `stand` ends the idle and the cat waits a
 // while again. Sitting leads to grooming and yawning, lying to a stretch.
@@ -815,7 +815,8 @@ export class Idler {
   }
 
   // ctx: { free (nothing asks anything of the cat), age, soft (on something
-  // soft), cold }. Returns the idle playing, or null.
+  // soft), cold, settling (the drawing is still getting down or up to the
+  // idle: its time has not begun) }. Returns the idle playing, or null.
   update(dt, ctx) {
     this.time += dt;
     const A = AGE_IDLE[ctx.age] ?? AGE_IDLE.adult;
@@ -825,7 +826,7 @@ export class Idler {
     }
     this.quiet += dt;
     if (this.now) {
-      this.now.t += dt;
+      if (!ctx.settling) this.now.t += dt;
       if (this.now.t < this.now.dur) return this.now;
       this.last = this.now.kind;
       this.start(this.pick(NEXT[this.last], ctx, A), A);

@@ -8,12 +8,17 @@
 // cat (root, animate), so the six-act game drives it unchanged.
 //
 // Which drawing shows:
-// - the view: the way the body points against the camera picks the side,
-//   front or back drawing, and the card turns toward the body's heading as
-//   far as a real cat would be foreshortened (VIEW, TURN);
-// - a gait advances by the ground covered, so the paws stay put at any pace;
+// - the view: the way the body points against the camera picks the nearest
+//   of the views the pose is drawn from, and the card turns toward the body's
+//   heading as far as a real cat would be foreshortened (VIEW);
+// - a change of posture (standing, sitting, lying) plays the clip that links
+//   the two, either way (the route);
+// - a gait advances by the ground covered, so the paws stay put at any pace,
+//   and starts and stops on the drawings nearest to standing still;
 // - a jump's drawings follow the jump's own phase (gather, flight, landing);
-// - between two drawings (a change of pose or view, a slow loop) a short blend.
+// - between two clips' drawings that nothing links, and inside a slow loop,
+//   a short dissolve;
+// - the head turns about the collar toward what the cat looks at.
 import * as THREE from 'three';
 import { makeShade, layShade } from './shade.js';
 
@@ -37,14 +42,14 @@ const SETS = {
 // a new action is a card and a pack; nothing here names a clip. A pose found
 // in the cast (below, built from the cards) is drawn from the atlas; anything
 // else still from the strips above.
-// Three views are drawn: from the side, and three-quarter from the front and
-// from the back ("front" and "back"). The side gaits were filmed with the
-// camera still and the cat really crossing the picture, so their strides are
-// the ones the paws make on the floor. The three-quarter walks are the drawn
-// ones (twelve drawings and their in-betweens): filmed from the front the
-// cat's face came out a stranger's, long in the muzzle and small in the eye,
-// so nothing that shows its face is taken from film without the reference
-// sheet's front view beside it.
+// Five views are drawn: from the side, three-quarter from the front and from
+// the back ("front" and "back"), and full on ("toward" and "away"). The side
+// gaits were filmed with the camera still and the cat really crossing the
+// picture, so their strides are the ones the paws make on the floor. The
+// other walks are drawn ones (twelve drawings and their in-betweens): filmed
+// from the front the cat's face came out a stranger's, long in the muzzle and
+// small in the eye, so nothing that shows its face is taken from film without
+// the reference sheet's front view beside it.
 const STANDING = new Set(['idle', 'walk', 'run']);
 // A jump's three parts in an old strip's frames (first and last of each); an atlas action's are on its card.
 const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] } };
@@ -57,23 +62,25 @@ const BELOW = 0.04;
 const GAITS = new Set(['walk', 'run', 'gallop', 'crawl', 'shiver']);
 // Poses that lie or sit: their whole underside gives into something soft.
 const LYING = new Set(['curl', 'sit', 'collapse', 'knead', 'lick', 'stretch']);
-// Gaits drawn from every view; the others (and every pose) only from the side.
-const ROUND = new Set(['walk', 'run', 'idle']);
 // The pace (speed over the cat's size) where the run takes over from the
 // walk: between the walking and running speeds of each age (story.js STAGES),
 // a grown cat's 0.42 and 1.0, a kitten's 0.51 and 0.79.
 const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 0.65 };
 // Which drawing a heading takes, and how far its card turns with the body.
 // A heading is an angle from straight across the screen: 0 across, a quarter
-// turn toward the camera or away from it. The side drawing serves up to
-// `cut` either way (further while trotting, `runCut`: the trot is only drawn
-// from the side), the three-quarter ones beyond; `hold` keeps the view it has
-// near a boundary, so it does not flicker. Each drawing faces its own angle
-// (`at`), and its card turns from square to the camera by what is left
-// between that and the heading, up to `turn`: a turned card is a flat drawing
-// seen at an angle, and much past twenty degrees it reads as a squashed cat.
-// Poses stay square but for a little (`posed`).
-const VIEW = { cut: 0.39, runCut: 0.6, hold: 0.07, at: { side: 0, front: Math.PI / 4, back: -Math.PI / 4 }, turn: 0.4, posed: 0.26 };
+// turn toward the camera or away from it. The views are places on that wheel
+// (`at`, the angle each one's drawing faces): the side, three-quarter from
+// the front and from the back ("front", "back"), and full on ("toward",
+// "away"). The cat takes the nearest view its pose is drawn from, so a pose
+// drawn from fewer shares them out wider and a new view needs only its card.
+// `hold` keeps the view it has near a boundary, so it does not flicker, and
+// the side trot counts `runSide` nearer than it is (the trot is only drawn
+// from the side). The card then turns from square to the camera by what is
+// left between its drawing's angle and the heading, up to `turn`: a turned
+// card is a flat drawing seen at an angle, and much past twenty degrees it
+// reads as a squashed cat. A pose drawn from one view turns only a little
+// (`posed`).
+const VIEW = { hold: 0.14, runSide: 0.42, at: { side: 0, front: Math.PI / 4, back: -Math.PI / 4, toward: Math.PI / 2, away: -Math.PI / 2 }, turn: 0.4, posed: 0.26 };
 // The floor's shade on the paws (as the standees: how dark at the soles, how
 // much of the floor's colour, how high in model units) and the side light.
 const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.14;
@@ -97,10 +104,22 @@ const SHADE = { contact: 0.85, cast: [0.24, 0.32], lamp: 0.35, low: 0.55, dark: 
 // A slow loop holds each drawing and dissolves into the next over its last
 // moments (seconds); a change of pose or view dissolves as quickly.
 const DISSOLVE = 0.12;
+// And between two clips' drawings that no clip links (seconds).
+const SOFT = 0.1;
+// The head turned toward what the cat looks at (motion.look), on a drawing
+// whose collar the pack found (its card's neck): up to `up` and down to
+// `down` (radians), only for what lies ahead of the drawn face (fully within
+// `ahead[1]` of it, not at all past `ahead[0]`), seen from a point `eye` of
+// the way from the neck toward the head; eased by a spring of rate `k`. What
+// turns whole is the drawing within `reach` times the head's own reach (the
+// pack's neckReach, to the ear tips) of the neck.
+const NECK = { up: 0.31, down: 0.24, ahead: [Math.cos(1.92), Math.cos(1.57)], k: 7, eye: 0.3, reach: 1.05 };
 const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 // Measurement knob: oldlook draws the cat as before the room's light and the
 // drawing's shadow (to compare).
 const OLD_LOOK = new URLSearchParams(location.search).has('oldlook');
+// Drawings not yet approved are packed in a group of their own, loaded only when the address asks for them.
+const ALWAYS = ['core', ...(new URLSearchParams(location.search).has('preview') ? ['preview'] : [])];
 const clamp = THREE.MathUtils.clamp;
 
 // The depth the card is drawn at is pulled toward the camera along each
@@ -119,16 +138,34 @@ const vertexShader = `
 // Where a point of the card (model units from the paws) falls in a frame:
 // fit = (1 / frame width, 1 / frame height, -, mirror), off = where the paws'
 // spot falls in it (u, v).
+// The head turns about the neck: neck.xy the pivot (model units from the
+// paws, as drawn), neck.zw the way the head lies from it, as long as the
+// reach of what turns whole (it fades out over a third more). What lies on
+// the head's side of the collar is drawn from where it was before the turn
+// (by bend, up positive); the turn fades in across the collar, so the neck
+// bends rather than breaks.
 const look = `
   uniform sampler2D mapA, mapB;
-  uniform vec4 rectA, rectB, fitA, fitB;
+  uniform vec4 rectA, rectB, fitA, fitB, neckA, neckB;
   uniform vec2 offA, offB;
   uniform vec3 card;
-  uniform float mixB;
+  uniform float mixB, bend;
   varying vec2 vUv;
-  vec2 at(vec4 fit, vec2 off) {
+  vec2 bent(vec2 d, vec4 n) {
+    float R = length(n.zw);
+    if (bend == 0.0 || R == 0.0) return d;
+    // Across the collar (toward the head) and along it (toward the throat), in reaches. Toward the
+    // throat the turn starts higher: the bell hangs there and stays as drawn.
+    vec2 r = d - n.xy, h = n.zw / R, u = vec2(h.y, -h.x) * sign(h.x);
+    float lo = 0.02 + 0.35 * max(0.0, dot(r, u) / R);
+    float k = smoothstep(lo, lo + 0.18, dot(r, h) / R) * (1.0 - smoothstep(R, 1.3 * R, length(r)));
+    float t = bend * k * sign(n.z), c = cos(t), s = sin(t);
+    return n.xy + vec2(c * r.x + s * r.y, c * r.y - s * r.x);
+  }
+  vec2 at(vec4 fit, vec2 off, vec4 n) {
     vec2 w = vec2((vUv.x - 0.5) * card.x, vUv.y * card.y - card.z);
-    return vec2(w.x * fit.x * fit.w + off.x, w.y * fit.y + off.y);
+    vec2 d = bent(vec2(w.x * fit.w, w.y), n);
+    return vec2(d.x * fit.x + off.x, d.y * fit.y + off.y);
   }
   vec4 take(sampler2D m, vec4 rect, vec2 uv) {
     float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
@@ -137,10 +174,11 @@ const look = `
   // Cover of the drawing a little way off this pixel (model units), in the frame shown.
   float coverAt(vec2 shift) {
     vec2 w = vec2((vUv.x - 0.5) * card.x, vUv.y * card.y - card.z) + shift;
-    return take(mapA, rectA, vec2(w.x * fitA.x * fitA.w + offA.x, w.y * fitA.y + offA.y)).a;
+    vec2 d = bent(vec2(w.x * fitA.w, w.y), neckA);
+    return take(mapA, rectA, vec2(d.x * fitA.x + offA.x, d.y * fitA.y + offA.y)).a;
   }
   vec4 both() {
-    vec4 a = take(mapA, rectA, at(fitA, offA)), b = take(mapB, rectB, at(fitB, offB));
+    vec4 a = take(mapA, rectA, at(fitA, offA, neckA)), b = take(mapB, rectB, at(fitB, offB, neckB));
     return mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), mixB);
   }
   // On something soft (a duvet, a sofa, snow) the cat lies in it, not on it:
@@ -260,10 +298,15 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   // paws, packed by group (tools/pack_atlas.py). The core group is loaded at
   // once; a chapter asks for the others it uses (need) and the rest are let
   // go, so a phone holds only a few pages at a time.
-  const CAST = { adult: { side: {}, front: {}, back: {} }, kitten: { side: {}, front: {}, back: {} } };
+  const views = () => Object.fromEntries(Object.keys(VIEW.at).map((v) => [v, {}]));
+  const CAST = { adult: views(), kitten: views() };
+  // How the cat is settled when a pose is drawn (stand unless its card says sit or lie), and the clips
+  // that lead from one posture to another.
+  const POSTURE = { adult: {}, kitten: {} }, LINKS = { adult: {}, kitten: {} };
   // Young cats are drawn as the grown cat.
   const cast = (age) => CAST[age === 'kitten' ? 'kitten' : 'adult'];
-  const atlas = await fetch(base + 'atlas/cat.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // (A published page names the index by its content, window.__atlas, so it is never read with another packing's pages: tools/stamp.py.)
+  const atlas = await fetch(base + 'atlas/' + (window.__atlas ?? 'cat.json')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const pages = [], ready = new Set(), loading = new Map();
   const groupPages = atlas?.groups ?? (atlas ? { core: atlas.pages.map((_, i) => i) } : {});
   // The page size, known before a page loads (all are 2048 wide; a group's last may be shorter).
@@ -284,14 +327,17 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     ready.delete(g);
   }
   if (atlas) {
-    await loadGroup('core');
+    await Promise.all(ALWAYS.map(loadGroup));
     for (const [name, a] of Object.entries(atlas.actions)) {
       // Model units per atlas pixel (an action packed with more pixels, res, has smaller ones).
       const k = (STAND / (atlas.unit * (a.res ?? 1))) * (a.size ?? 1);
-      const frames = a.frames.map(([page, x, y, w, h, ox, oy]) => {
+      const frames = a.frames.map(([page, x, y, w, h, ox, oy], i) => {
         const fw = w * k, fh = h * k, x0 = ox * k, y0 = -(oy + h) * k;
+        // Its neck (tools/pack_atlas.py: the pivot, the head's way in degrees), as the shader takes it.
+        const nk = a.neck?.[i], ang = nk && THREE.MathUtils.degToRad(nk[2]), reach = NECK.reach * (a.neckReach ?? 0) * k;
+        const neck = nk ? [nk[0] * k, -nk[1] * k, Math.cos(ang) * reach, Math.sin(ang) * reach] : null;
         // The page's texture is read when the frame is shown (it may have been let go and loaded again).
-        return { page, px: [x, y, w, h], fw, fh, x0, y0, half: Math.max(Math.abs(x0), Math.abs(x0 + fw)), top: y0 + fh };
+        return { page, px: [x, y, w, h], fw, fh, x0, y0, half: Math.max(Math.abs(x0), Math.abs(x0 + fw)), top: y0 + fh, neck };
       });
       // A measured gait (tools/root_motion.py): how far along the cycle each
       // drawing's planted paws have been carried, in standing heights.
@@ -303,13 +349,21 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       }
       // Its stride: measured (root), or its card's (a three-quarter walk steps at the side walk's own
       // rate, so it takes that walk's measured stride; runStride when it serves the run, a little brisker).
-      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : a.stride, runStride: a.runStride, root, face: a.face ?? 1, jump: a.jump, hold: a.hold, intro: a.intro, marks: a.marks ?? {} };
+      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : a.stride, runStride: a.runStride, root, face: a.face ?? 1, jump: a.jump, hold: a.hold, join: a.join, marks: a.marks ?? {} };
+      const age = a.age ?? 'adult';
       // The cast: which action draws a pose, for each age and view. And what a pose is, from what draws it.
       for (const pose of a.as ?? []) {
-        CAST[a.age ?? 'adult'][a.view ?? 'side'][pose] = name;
-        if (a.gait) GAITS.add(pose);
+        CAST[age][a.view ?? 'side'][pose] = name;
+        // A walk that also draws standing still (the frame its card holds) does not make standing a gait.
+        if (a.gait && !(pose === 'idle' && a.hold !== undefined)) GAITS.add(pose);
         if (a.lying) LYING.add(pose);
-        if ((a.view ?? 'side') !== 'side') ROUND.add(pose);
+        if (a.posture && (a.view ?? 'side') === 'side') POSTURE[age][pose] = a.posture;
+      }
+      // A clip that takes the cat from one posture to another (its card's link: the frame of each), played either way.
+      if (a.link) {
+        const [[p, fp], [q, fq]] = Object.entries(a.link);
+        ((LINKS[age][p] ??= {})[q] = { name, a: fp, b: fq });
+        ((LINKS[age][q] ??= {})[p] = { name, a: fq, b: fp });
       }
     }
   }
@@ -321,6 +375,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     mapA: { value: null }, mapB: { value: null },
     rectA: { value: new THREE.Vector4() }, rectB: { value: new THREE.Vector4() },
     fitA: { value: new THREE.Vector4() }, fitB: { value: new THREE.Vector4() },
+    neckA: { value: new THREE.Vector4() }, neckB: { value: new THREE.Vector4() }, bend: { value: 0 },
     offA: { value: new THREE.Vector2() }, offB: { value: new THREE.Vector2() },
     card: { value: new THREE.Vector3() },
     mixB: { value: 0 }, opacity: { value: 1 }, soft: { value: 0 }, pull: { value: 0 }, snow: { value: 0 },
@@ -359,7 +414,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
 
   // side: which way the body points across the screen, and so the drawing's
   // mirroring; squash: a landing's.
-  const st = { view: 'side', side: 1, turn: 0, pose: 'idle', strip: null, frame: 0, t: 0, cycle: 0, last: null, squash: 0, wasAir: false, litAt: -1 };
+  const st = { view: 'side', side: 1, turn: 0, pose: 'idle', posture: 'stand', kept: 0, gait: null, fade: null, hard: false, cut: false, needSide: false, sideWait: 0, strip: null, frame: 0, t: 0, cycle: 0, last: null, squash: 0, wasAir: false, litAt: -1 };
   const here = new THREE.Vector3(), cam = new THREE.Vector3(), tmp = new THREE.Vector3();
   const qParent = new THREE.Quaternion(), qYaw = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
   const probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color() };
@@ -377,7 +432,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   // square to the camera so the drawing faces the way the body does: from the
   // way the drawing faces on a square card (across the screen, swung toward
   // the camera or away from it by the view's own angle) to the heading.
-  function view(heading, pose, dt) {
+  function view(heading, pose, dt, age) {
     const dx = here.x - cam.x, dz = here.z - cam.z, d = Math.hypot(dx, dz) || 1;
     const fx = -Math.sin(heading), fz = -Math.cos(heading);
     const away = (fx * dx + fz * dz) / d, across = (fx * -dz + fz * dx) / d;
@@ -386,13 +441,15 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     const was = st.view, wasSide = st.side;
     // Toward the camera (positive) or away, as an angle from straight across.
     const lean = Math.asin(clamp(-away, -1, 1));
-    const round = ROUND.has(pose) && !OLD_LOOK;
-    if (!round) st.view = 'side';
-    else {
-      const cut = pose === 'run' ? VIEW.runCut : VIEW.cut;
-      const keep = st.view === 'side' ? Math.abs(lean) < cut + VIEW.hold : (st.view === 'front' ? lean : -lean) > cut - VIEW.hold;
-      if (!keep) st.view = lean > cut ? 'front' : lean < -cut ? 'back' : 'side';
+    let nearest = 'side', least = Infinity, drawnFrom = 0;
+    for (const v in VIEW.at) {
+      if (v !== 'side' && (OLD_LOOK || !drawn(age, v, pose))) continue;
+      drawnFrom += 1;
+      const off = Math.abs(lean - VIEW.at[v]) - (v === st.view ? VIEW.hold : 0) - (v === 'side' && pose === 'run' ? VIEW.runSide : 0);
+      if (off < least) (nearest = v), (least = off);
     }
+    st.view = nearest;
+    const round = drawnFrom > 1;
     if (Math.abs(across) > 0.1) st.side = Math.sign(across);
     // The drawing's facing on a square card: across the screen (x) swung toward the camera (n) by the view's angle.
     const nx = -dx / d, nz = -dz / d, at = VIEW.at[st.view], c = Math.cos(at), sn = Math.sin(at);
@@ -402,14 +459,19 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     const reach = round ? VIEW.turn : VIEW.posed;
     const to = OLD_LOOK ? 0 : clamp(want, -reach, reach);
     // A new drawing is put down already turned; the same one turns with the body.
+    // A change of drawing that cuts: the mirror flipping, and the side view giving way to a three-quarter one
+    // or back (a long cat and a short one do not blend). Between a three-quarter view and the full one it dissolves.
+    st.cut = st.side !== wasSide || (st.view !== was && (st.view === 'side' || was === 'side'));
     st.turn = st.view !== was || st.side !== wasSide ? to : st.turn + (to - st.turn) * (1 - Math.exp(-10 * dt));
+    // What is left between the way the drawing faces, card turned, and the way the body does.
+    st.off = want - st.turn;
   }
 
   function pick(motion, age) {
     if (motion.act && (has(cast(age).side[motion.act]) || SETS[age === 'kitten' ? 'kitten' : 'adult'].side[motion.act])) return motion.act;
     if (motion.jump !== undefined) return 'jump';
     if ((motion.wiggle ?? 0) > 0.02) return 'gather';
-    if ((motion.rest ?? 0) > 0.55 && motion.curl) return 'curl';
+    if ((motion.rest ?? 0) > 0.3 && motion.curl) return 'curl';
     if ((motion.reach ?? 0) > 0.3) return 'tap';
     if ((motion.rest ?? 0) > 0.3) return 'sit';
     const pace = motion.pace ?? 0;
@@ -418,7 +480,9 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     if (pace > 0.05 && motion.shiver) return 'shiver';
     // The full run (a gallop) is asked for (the long run of chapter 5); it has a drawing only for the grown cat.
     if (pace > 0.05 && motion.gallop && age !== 'kitten' && has(CAST.adult.side.gallop)) return 'gallop';
-    if (pace > 0.05) return pace > (RUN_PACE[age] ?? RUN_PACE.adult) ? 'run' : 'walk';
+    // Walk or trot goes by the pace it has kept lately (a step checked by a bowl it brushes past is not a change
+    // of gait), and once trotting it keeps to the trot till it has clearly slowed.
+    if (pace > 0.05) return st.kept > (RUN_PACE[age] ?? RUN_PACE.adult) * (st.gait === 'run' ? 0.8 : 1) ? 'run' : 'walk';
     const k = motion.idle?.kind;
     if (k === 'sit' || k === 'yawn') return 'sit';
     if (k === 'loaf') return 'curl';
@@ -426,12 +490,62 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     return 'idle';
   }
 
+  // Whether a pose is drawn from a view at this age: an atlas action whose group is in, or an old strip.
+  const drawn = (age, v, pose) => Boolean(has(cast(age)[v]?.[pose]) || strips[SETS[age === 'kitten' ? 'kitten' : 'adult'][v]?.[pose]]);
+
   function stripFor(pose, age) {
     const drawn = has(cast(age)[st.view]?.[pose]);
     if (drawn) return drawn;
     const set = SETS[age === 'kitten' ? 'kitten' : 'adult'];
     const name = pose === 'gather' ? set.side.jump : set[st.view]?.[pose] ?? set.side[pose] ?? set.side.idle;
     return strips[name] || strips[set.side.idle];
+  }
+
+  // ---- the route
+  // A change of posture is played, not cut: from standing to sitting the cat
+  // sits down through its own drawings, and gets up through them again, at
+  // whatever point it had reached when asked. The route is what is still to
+  // be shown before the wanted pose: stretches of linking clips (either way)
+  // and the last steps of a gait to where its paws are nearest to standing.
+  // Asked to hurry (it has been sent somewhere) it goes through them several
+  // times as fast.
+  const route = [];
+  const RATE = { link: 1.6, hurry: 5 };
+  const ages = (age) => (age === 'kitten' ? 'kitten' : 'adult');
+  const seg = (s, a, b, from, to, rate = 1) => ({ s, a, f: a, end: b, dir: Math.sign(b - a) || 1, from, to, rate });
+  function plan(k, from, to) {
+    const L = LINKS[k], leg = (p, q) => { const l = L[p]?.[q], s = l && has(l.name); return s ? seg(s, l.a, l.b, p, q, RATE.link) : null; };
+    const direct = leg(from, to);
+    if (direct) return [direct];
+    // By way of standing (from sitting to lying it gets up first). With a drawing missing for any of it, a cut as before.
+    const legs = [];
+    if (from !== 'stand') legs.push(leg(from, 'stand'));
+    if (to !== 'stand') legs.push(leg('stand', to));
+    if (legs.every(Boolean)) return legs;
+    st.posture = to;
+    st.hard = true;
+    return [];
+  }
+  // Where the route ends up, and steering it when what is wanted changes on the way.
+  function steer(k, want) {
+    const now = route[0], last = route[route.length - 1];
+    if ((last ? last.to : st.posture) === want) return;
+    if (!now) return void route.push(...plan(k, st.posture, want));
+    // Back the way it came, from where it is; or on to the new posture once this stretch is done.
+    if (now.from === want && now.from !== now.to) {
+      route.length = 1;
+      Object.assign(now, { a: now.end, end: now.a, dir: -now.dir, from: now.to, to: now.from });
+    } else {
+      route.length = 1;
+      route.push(...plan(k, now.to, want));
+    }
+  }
+  // The posture a frame a script has set leaves the cat in: an end of a linking clip, or the pose's own.
+  function postureOf(k, pose, s, f) {
+    for (const [p, to] of Object.entries(LINKS[k])) for (const [q, l] of Object.entries(to)) {
+      if (l.name === s.name && Math.abs(f - l.b) <= 1) return q;
+    }
+    return POSTURE[k][pose] ?? null;
   }
 
   // A frame of a strip into one of the shader's two slots; the card grows to hold it.
@@ -443,6 +557,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       U['rect' + slot].value.set(x / W, 1 - (y + h) / H, w / W, h / H);
       U['fit' + slot].value.set(1 / f.fw, 1 / f.fh, 0, s.face);
       U['off' + slot].value.set(-f.x0 / f.fw, -f.y0 / f.fh);
+      U['neck' + slot].value.set(...(f.neck ?? [0, 0, 0, 0]));
       box.w = Math.max(box.w, 2 * f.half);
       box.h = Math.max(box.h, f.top);
       box.lo = Math.min(box.lo, f.y0);
@@ -452,6 +567,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     U['rect' + slot].value.set(i / s.n, 0, 1 / s.n, 1);
     U['fit' + slot].value.set(1 / s.ww, 1 / s.hh, 0, s.face);
     U['off' + slot].value.set(0.5, MARGIN / s.fh);
+    U['neck' + slot].value.set(0, 0, 0, 0);
     box.w = Math.max(box.w, s.ww);
     box.h = Math.max(box.h, s.hh);
   }
@@ -474,6 +590,43 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   const lampOut = OLD_LOOK ? null : { rim: U.lampRim.value, fill: U.lampFill.value, dir: U.lampDir.value };
   const castNow = new THREE.Vector3(), lampDir = new THREE.Vector3(), sinkTo = new THREE.Vector3();
 
+  // The head's turn now (radians, up positive) and how fast it is turning.
+  const head = { a: 0, v: 0 };
+  // Turns the head toward what the cat looks at, and returns the card's size
+  // with room for the turned head (box: the drawings' own).
+  function turnHead(dt, motion, s, f, via, yaw, scale, box) {
+    const at = (g) => (s.atlas ? s.frames[((g % s.n) + s.n) % s.n] : null);
+    const n = at(f)?.neck;
+    let want = 0;
+    // Not while it gets up or down (that clip only carries the turn as it eases out).
+    if (n && motion.look && !(via && via.from !== via.to)) {
+      const ex = n[0] + n[2] * NECK.eye, ey = n[1] + n[3] * NECK.eye, across = ex * s.face * st.side * scale;
+      const lx = motion.look.x - (here.x + Math.cos(yaw) * across), lz = motion.look.z - (here.z - Math.sin(yaw) * across);
+      const flat = Math.hypot(lx, lz), facing = Math.sign(n[2]) * s.face * st.side;
+      const ahead = flat > 1e-4 ? (facing * (Math.cos(yaw) * lx - Math.sin(yaw) * lz)) / flat : 0;
+      const e = Math.atan2(motion.look.y - (here.y + ey * scale), flat);
+      const lim = e > 0 ? NECK.up : NECK.down;
+      want = THREE.MathUtils.smoothstep(ahead, NECK.ahead[0], NECK.ahead[1]) * lim * Math.tanh(e / lim);
+    }
+    const w = NECK.k, h = Math.min(dt, 0.1);
+    head.v += (w * w * (want - head.a) - 2 * w * head.v) * h;
+    head.a += head.v * h;
+    U.bend.value = Math.abs(head.a) < 1e-4 ? 0 : head.a;
+    // The card holds the frame turned whole about the neck, as far as what turns reaches.
+    let half = box.w / 2, top = box.h;
+    for (const g of U.bend.value ? [f, f + 1] : []) {
+      const fr = at(g), m = fr?.neck;
+      if (!m) continue;
+      const t = U.bend.value * Math.sign(m[2]), c = Math.cos(t), sn = Math.sin(t), R = 1.3 * Math.hypot(m[2], m[3]);
+      for (const [x, y] of [[fr.x0, fr.y0], [fr.x0 + fr.fw, fr.y0], [fr.x0, fr.top], [fr.x0 + fr.fw, fr.top]]) {
+        const rx = x - m[0], ry = y - m[1];
+        half = Math.max(half, Math.min(Math.abs(m[0] + c * rx - sn * ry), Math.abs(m[0]) + R) + 0.02);
+        top = Math.max(top, Math.min(m[1] + sn * rx + c * ry, m[1] + R) + 0.02);
+      }
+    }
+    return { w: 2 * half, h: top };
+  }
+
   return {
     root,
     sprite: true,
@@ -481,7 +634,15 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     shade: OLD_LOOK ? null : shade,
     span,
     // Test only: what is drawn now.
-    get state() { return { pose: st.pose, strip: st.strip?.name, frame: st.frame, cycle: st.cycle, view: st.view, side: st.side, H: STAND * root.getWorldScale(tmp).y, stride: st.strip?.stride }; },
+    // The drawing is still on its way to what was asked (turning side-on, getting down or up).
+    get settling() { return route.length > 0 || st.needSide; },
+    get state() { return { pose: st.pose, strip: st.strip?.name, frame: st.frame, cycle: st.cycle, view: st.view, side: st.side, turn: st.turn, off: st.off, posture: st.posture, route: route.length, fading: Boolean(st.fade), H: STAND * root.getWorldScale(tmp).y, stride: st.strip?.stride }; },
+    // On its feet, with nothing of getting up still to show: the body may move it (game.js holds the feet until then).
+    get afoot() { return st.posture === 'stand' && !route.some((r) => r.from !== r.to); },
+    // About to sit or lie down, on the way, or down: the body is to be (and stay) side-on, as these are drawn.
+    get needSide() { return st.needSide || st.posture !== 'stand' || route.some((r) => r.from !== r.to); },
+    // Put on its feet at once (a new chapter, a cut): nothing is left to play.
+    stand() { route.length = 0; st.posture = 'stand'; st.fade = null; },
     lamp: lampOut,
     // Lays the drawing's shadow on the floor under the card: the floor's
     // height and normal there, how dark (the grade's share, less in the air).
@@ -501,7 +662,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     },
     // The atlas groups a chapter uses (besides core): loaded now, the others let go.
     async need(groups = []) {
-      const want = new Set(['core', ...groups]);
+      const want = new Set([...ALWAYS, ...groups]);
       for (const g of [...ready]) if (!want.has(g)) dropGroup(g);
       await Promise.all([...want].map(loadGroup));
     },
@@ -513,30 +674,72 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       if (!st.last) st.last = here.clone();
       const mx = here.x - st.last.x, mz = here.z - st.last.z;
       st.last.copy(here);
-      const pose = pick(motion, age);
+      const kin = ages(age), hurry = Boolean(motion.hurry) || (motion.pace ?? 0) > 0.05;
+      st.kept += ((motion.pace ?? 0) - st.kept) * (1 - Math.exp(-6 * dt));
+      let pose = pick(motion, age);
+      // Frames a script sets itself, and a jump, are shown as they come; anything else is reached by the route.
+      const scripted = motion.frame != null && Boolean(has(cast(age).side[pose]));
+      const free = !scripted && pose !== 'jump' && pose !== 'gather';
+      // Sitting and lying down are drawn from the side only. Seen from the front or the back, the cat
+      // first turns side-on (game.js turns the body while needSide is set) and stands as it is till then;
+      // not when the story has it face something (motion.faced): it sits as it stands.
+      const wants = POSTURE[kin][pose] ?? 'stand';
+      st.needSide = free && !route.length && st.posture === 'stand' && wants !== 'stand' && st.view !== 'side' && !motion.faced && st.sideWait < 1.6;
+      st.sideWait = st.needSide ? st.sideWait + dt : wants === st.posture ? 0 : st.sideWait;
+      if (st.needSide) pose = 'idle';
+      else if (free) steer(kin, wants);
+      else route.length = 0;
+      // A cat that jumps is on its feet, whatever it was doing.
+      if (pose === 'jump' || pose === 'gather') st.posture = 'stand';
+      // The last steps of a gait (below) give way at once to anything the cat is asked to do.
+      if (route[0]?.gait && pose !== 'idle') route.shift();
+      // Leaving a gait for standing still: the last steps to where the paws are nearest to standing (its
+      // card's join; the frame it holds, for a walk that draws standing still itself).
+      const stops = st.strip?.hold !== undefined ? [st.strip.hold] : st.strip?.join;
+      if (free && !route.length && !hurry && pose === 'idle' && GAITS.has(st.pose) && stops) {
+        const n = st.strip.n, on = ((st.frame % n) + n) % n;
+        const ahead = Math.min(...stops.map((j) => (j - on + n) % n));
+        if (ahead > 0 && ahead <= n / 3) route.push(Object.assign(seg(st.strip, st.frame, st.frame + ahead, 'stand', 'stand'), { gait: st.pose }));
+      }
+      let via = route[0] ?? null;
       // A pose has only its side drawing; it still faces its own way.
-      view(root.parent ? root.parent.rotation.y : 0, pose, dt);
+      view(root.parent ? root.parent.rotation.y : 0, via ? via.gait ?? 'via' : pose, dt, age);
       // Upright, facing the camera, turned with the body (view).
       const yaw = Math.atan2(cam.x - here.x, cam.z - here.z) + st.turn;
-      // Played once before a pose's loop when the cat was on its feet (its card's intro): sitting down before sitting, or before washing.
-      if (pose !== st.pose) st.intro = STANDING.has(st.pose) ? has(strips[cast(age).side[pose]]?.intro) : null;
-      // A new pose or view cuts straight to its drawing, as drawn animation
-      // does; two drawings dissolving into each other read as a double exposure.
-      let s = stripFor(pose, age);
-      if (st.intro && s.atlas) {
-        if (st.strip === st.intro && st.t * st.intro.fps >= st.intro.n) st.intro = null;
-        else s = st.intro;
+      const s = via ? via.s : stripFor(pose, age);
+      if (via) {
+        pose = 'via';
+        via.f += via.dir * s.fps * (hurry ? RATE.hurry : via.rate) * dt;
+        if ((via.end - via.f) * via.dir <= 0) {
+          via.f = via.end;
+          st.posture = via.to;
+          route.shift();
+        }
       }
+      // From one clip's drawing to another's, with no clip between: a short dissolve, where the two lie over
+      // each other (the cat settled the same way, seen from the same view or the next one round;
+      // tools/lineup.py stands every clip on one spot at one size). A turn to or from the side (view), and a
+      // posture changed with no clip for it, cut as drawn animation does: two different cats at once are a
+      // double exposure.
+      const left = (s !== st.strip || pose !== st.pose) && st.strip && !st.cut && !st.hard ? { s: st.strip, f: st.frame, t: SOFT } : null;
       if (s !== st.strip || pose !== st.pose) {
+        st.fade = left && s !== st.strip ? left : null;
+        st.hard = false;
         st.t = 0;
-        if (!GAITS.has(pose)) st.cycle = 0;
+        // A gait starts from the drawing it stood still on, or where its paws are nearest to standing (its
+        // card's join), not wherever its first drawing is.
+        const from = st.strip === s ? ((st.frame % s.n) + s.n) % s.n : s.join?.[0];
+        if (GAITS.has(pose) && !GAITS.has(st.pose) && from !== undefined) st.cycle = s.root ? (s.root.R[from] + 1e-4) / s.stride : (from + 0.01) / s.n;
+        else if (!GAITS.has(pose)) st.cycle = 0;
       }
       st.strip = s;
       st.pose = pose;
+      if (!via) st.gait = GAITS.has(pose) ? pose : null;
       st.t += dt;
       const scale = root.getWorldScale(tmp).y, H = STAND * scale;
       let f = 0, u = 0, lock = 0;
-      if (pose === 'jump') {
+      if (via) f = Math.round(via.f);
+      else if (pose === 'jump') {
         const air = motion.jump > 0.3 && motion.jump < 0.9;
         if (st.wasAir && !air && motion.jump >= 0.9) st.squash = 1;
         st.wasAir = air;
@@ -567,7 +770,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
         }
       } else if (pose === 'idle' && s.hold !== undefined) {
         f = s.hold;
-      } else if (motion.frame != null && s.atlas) f = clamp(motion.frame, 0, s.n - 1);
+      } else if (scripted) f = clamp(motion.frame, 0, s.n - 1);
       else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
       else {
         const p = st.t * s.fps;
@@ -575,22 +778,34 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
         // Held, then dissolving into the next drawing over its last moments.
         u = s.blend ? clamp((p - f - 1) * (1 / (s.fps * DISSOLVE)) + 1, 0, 1) : 0;
       }
+      // A script's own frames leave the cat in the posture they show (it sat it down: it is sitting).
+      if (scripted) st.posture = postureOf(kin, pose, s, f) ?? st.posture;
+      // Within one clip too, when what is asked next lies some drawings away (a script takes it to another
+      // part of the clip, a stop falls far from the drawing held): the same dissolve.
+      if (left && left.s === s) {
+        const far = Math.abs(f - left.f) % s.n;
+        if (Math.min(far, s.n - far) > 2) st.fade = left;
+      }
       st.frame = f;
       const box = { w: 0, h: 0, lo: 0 };
       show('A', s, f, box);
-      // A gait steps from drawing to drawing; a slow loop dissolves.
-      show('B', s, f + 1, box);
-      U.mixB.value = GAITS.has(pose) ? 0 : u;
+      // The drawing just left, while it fades (if its pages are still held); else the next of this clip's,
+      // which a slow loop dissolves into (a gait steps from drawing to drawing).
+      if (st.fade && ((st.fade.t -= dt) <= 0 || (st.fade.s.atlas && !ready.has(st.fade.s.group)))) st.fade = null;
+      if (st.fade) show('B', st.fade.s, st.fade.f, box);
+      else show('B', s, f + 1, box);
+      const cardBox = turnHead(dt, motion, s, f, via, yaw, scale, box);
+      U.mixB.value = st.fade ? THREE.MathUtils.smoothstep(st.fade.t / SOFT, 0, 1) : GAITS.has(pose) ? 0 : u;
       // Turning round flips the drawing at once, as drawn animation does: a
       // card squeezed through its middle reads as a sheet of paper.
       st.squash *= Math.exp(-11 * dt);
       const sq = st.squash;
       // Below the paws as far as the drawing goes (a tail swept toward the camera).
       const below = Math.max(BELOW, -box.lo);
-      U.card.value.set(box.w, box.h + below, below);
-      // A held standing drawing breathes a little, so it is not a still.
-      const breath = pose === 'idle' && s.hold !== undefined ? 1 + 0.008 * Math.sin(time * 2.3) : 1;
-      card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + below) * (1 - 0.1 * sq) * breath, 1);
+      U.card.value.set(cardBox.w, cardBox.h + below, below);
+      // A held drawing breathes a little, so it is not a still.
+      const breath = s.n === 1 || (pose === 'idle' && s.hold !== undefined) ? 1 + 0.008 * Math.sin(time * 2.3) : 1;
+      card.scale.set(cardBox.w * st.side * (1 + 0.08 * sq), (cardBox.h + below) * (1 - 0.1 * sq) * breath, 1);
       U.mirror.value = st.side;
       // Seen from the front or the back, the drawing's lowest paws are the
       // near pair, half a body toward the camera from the middle: the card
@@ -631,7 +846,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       // What it stands or lies on gives under it (game.js: motion.soft, in
       // standing heights: how deep lying down, the line's softness, its
       // unevenness): all the way lying or sitting, less on its feet, not at all in the air.
-      const give = !motion.soft || pose === 'jump' || pose === 'gather' ? 0 : LYING.has(pose) ? 1 : 0.45;
+      const give = !motion.soft || pose === 'jump' || pose === 'gather' ? 0 : LYING.has(pose) || (via && via.from !== via.to) ? 1 : 0.45;
       sinkTo.set((motion.soft?.[0] ?? 0) * give, motion.soft?.[1] ?? 0.01, (motion.soft?.[2] ?? 0) * give).multiplyScalar(STAND);
       U.sink.value.lerp(sinkTo, 1 - Math.exp(-8 * dt));
       if (U.sink.value.x < 1e-4) U.sink.value.x = 0;

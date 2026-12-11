@@ -1210,12 +1210,13 @@ function poseHints(motion, dt) {
   pose.t += dt;
   const t = pose.t;
   switch (pose.kind) {
-    case 'rest': motion.rest = smoother(clamp(t / 0.9, 0, 1)); motion.curl = 1; break;
+    // (Asked to lie or sit down, the drawn cat starts at once: the levels begin past where its drawing changes.)
+    case 'rest': motion.rest = Math.max(0.31, smoother(clamp(t / 0.9, 0, 1))); motion.curl = 1; break;
     case 'knead': motion.rest = 0.3 * smoother(clamp(t / 0.6, 0, 1)); motion.reach = 0.28 + 0.5 * Math.max(0, Math.sin(t * 6.2)); motion.act = 'knead'; break;
     case 'reach': motion.reach = 0.95 * Math.sin(Math.PI * clamp(t / 1.3, 0, 1)); break;
     case 'paw': motion.reach = 0.75 * smoother(clamp(t / 0.7, 0, 1)); break;
     case 'look': motion.glance = 0.25 * Math.sin(t * 1.3); break;
-    case 'crouch': motion.rest = 0.38 * smoother(clamp(t / 0.6, 0, 1)); break;
+    case 'crouch': motion.rest = Math.max(0.31, 0.38 * smoother(clamp(t / 0.6, 0, 1))); break;
     case 'scrub': {
       // From and to: frames, or the action's own named ones (its card's marks).
       const at = (v) => (typeof v === 'string' ? cat.mark?.(pose.act, v, body.age) ?? 0 : v);
@@ -1433,15 +1434,19 @@ function found(item, from) {
 async function pickUp(t) {
   D.face(t.at);
   await wait(0.3);
-  // The filmed tap: the paw lifts and comes down on the thing.
-  pose = { kind: 'scrub', act: 'tap', from: 'lift', to: 'done', t: 0 };
-  await wait(0.72);
+  // The grown cat lowers its head to the thing and takes it in its mouth (a part of the filmed sniff, standing
+  // all the while); the kitten, who has no such drawing, puts a paw on it (the filmed tap).
+  const grown = body.age !== 'kitten';
+  pose = grown ? { kind: 'scrub', act: 'pick', from: 'up', to: 'down', rate: 1.5, t: 0 } : { kind: 'scrub', act: 'tap', from: 'lift', to: 'done', t: 0 };
+  await wait(grown ? 0.85 : 0.72);
   const s = toScreen(V(t.at[0], t.at[1] + t.height * 0.5, t.at[2]));
   figures.hide(`thing-${t.id}`, 0.12);
   const g = glows.get(`thing-${t.id}`);
   if (g) g.on = false;
   audio.tap(true, 0.3);
   t.drop();
+  // Its head comes up again while the thing is held up to the player.
+  if (grown) pose = { kind: 'scrub', act: 'pick', from: 'down', to: 'up', rate: 1.2, t: 0 };
   const held = ITEMS[t.item].what ? await found(ITEMS[t.item], s) : s;
   await flyToAlbum(ITEMS[t.item].src, held);
   things.delete(t.id);
@@ -1997,6 +2002,7 @@ async function setupAct(act) {
   body.teleport(...act.spawn.at, act.spawn.heading ?? 0);
   await placeSister(act.sister);
   pose = null; faceTo = null; held = null; growth = null;
+  cat.stand?.();
   // Whatever the last chapter left (the cat hidden in her arms at the ending,
   // carried on a palm), this one starts with it on its own feet, in sight.
   catHolder.visible = true;
@@ -2693,7 +2699,7 @@ function feel(motion, dt, wish) {
     if (purr.t > 2.5) foundLittle('purr');
     // Stroked, it stays on its feet under the hand until it has had its stretch; held still, it settles.
     purr.standing = !purr.stretched && gameTime - (purr.strokedAt ?? -9) < 1;
-    motion.idle = purr.standing ? null : { kind: 'loaf', t: purr.t };
+    motion.idle = purr.standing ? null : { kind: 'sit', t: purr.t };
     // Waves rise off its back, now this side, now that.
     if (purr.t > purr.wave) {
       purr.wave = purr.t + 0.55;
@@ -3039,7 +3045,7 @@ function behave(motion, dt, wish) {
   const soft = body.pos.y - (current.S.floorY ?? 0) > 0.25 * u;
   // Out in a gust it is being blown back, not sitting about.
   const blown = Boolean(blizzard?.gust?.blowing) && !blizzard.sheltered();
-  motion.idle = idler.update(dt, { free: open && still && !blown, age: body.age, soft, cold: body.urgent || catSnow.value > 0.3 });
+  motion.idle = idler.update(dt, { free: open && still && !blown, age: body.age, soft, cold: body.urgent || catSnow.value > 0.3, settling: cat.settling === true });
   getUp();
   const look = gaze.update(dt, { open, pos: body.pos, heading: body.heading, walking: body.speed > 0.15 * body.walkSpeed, still, idle: motion.idle?.kind ?? null, quiet: idler.quiet, people: lookables(), hint: hintSpot(), S: u });
   if (gaze.greeted) idler.greet();
@@ -3091,7 +3097,18 @@ function update(dt) {
     body.urgent = Boolean(blizzard?.active);
     // A scripted pose or scene holds the body where the script put it.
     body.pinned = Boolean(pose) || (game.busy && !game.free);
-    motion = body.update(dt, gameTime, wish, body.goal ? null : faceTo ?? turnToSee, faceTo === null);
+    // Sent somewhere while it sits or lies, the drawing gets up first (spritecat.js: the route), quickly; the feet wait for it.
+    const sent = Boolean(body.goal || wish);
+    if (sent && cat.afoot === false) body.rising = Math.max(body.rising, 0.04);
+    // About to sit or lie down, which is drawn from the side: it turns across the view first, the nearer way.
+    let sideOn = null;
+    if (cat.needSide && faceTo === null) {
+      const dx = body.pos.x - camera.position.x, dz = body.pos.z - camera.position.z, a = headingOf(-dz, dx), b = headingOf(dz, -dx);
+      sideOn = Math.abs(angleTo(body.heading, a)) < Math.abs(angleTo(body.heading, b)) ? a : b;
+    }
+    motion = body.update(dt, gameTime, wish, body.goal ? null : faceTo ?? sideOn ?? turnToSee, faceTo === null && sideOn === null);
+    motion.hurry = sent;
+    motion.faced = faceTo !== null;
   }
   poseHints(motion, dt);
   // A gait the story asks for: creeping low, walking in the cold.
@@ -3422,6 +3439,10 @@ window.__game = {
   callOut,
   surfaceAt,
   get purring() { return Boolean(purr); },
+  // Test only: the cat's own idles and eyes (a bench resets them to start from the same state).
+  idler,
+  gaze,
+  get time() { return gameTime; },
   get look() { return lookAt && gameTime < lookAt.until ? lookAt.p : null; },
   get purrLevel() { return purrLevel; },
   nods,

@@ -324,12 +324,14 @@ SCENES.house = {
 // Where the cat eats, drinks and digs in the house, and which way it faces
 // there: across the living room's view, so it is seen from the side as the
 // drawings are. Each drawing brings its own bowl or tray, this far ahead of
-// the paws (cat standing heights of 0.252 m, measured on the drawings).
+// the cat's spot and this tall (cat standing heights of 0.252 m; tools/lineup.py
+// --props measures them on the drawings as their cards size and place them).
 const ACROSS = Math.atan2(-0.8, 0.6);
 // The tray is just inside the bedroom, off the way in, seen through the door.
 // (TRAY_AT is where the cat stands beside the tray: the clip walks it in and out again.)
 const BOWL_AT = HD(3.4, 0.55), WATER_AT = HD(4.0, 0.55), TRAY_AT = HD(8.9, -0.55);
-const ahead = ([x, y, z], k) => [x + 0.8 * k, y, z - 0.6 * k];
+// A spot `k` metres on along that line, and `deep` metres further from the living room's camera.
+const ahead = ([x, y, z], k, deep = 0) => [x + 0.8 * k - 0.6 * deep, y, z - 0.6 * k - 0.8 * deep];
 const SOFA = { cols: 6, rows: 4, n: 24, fps: 8 };
 // Using a bowl or the tray (the tap takes the cat to the spot behind it). The things take up floor (block), so the cat
 // walks round them, never through: it comes to a spot just behind, turns to
@@ -392,7 +394,9 @@ const lookOut = async (d) => {
 // Wu's head on the pillow, for what he says in bed.
 const WU_HEAD = [1.95, 0.98, -3.78];
 
-const rest = (seconds) => async (d) => { d.pose('rest'); d.purr(true); await d.wait(seconds); };
+// (LIE: about what it takes to lie down, so `seconds` is the time it spends curled up.)
+const LIE = 1.5;
+const rest = (seconds) => async (d) => { d.pose('rest'); d.purr(true); await d.wait(seconds + LIE); };
 
 // The cat's own small doings (LITTLE below), beside the story's beats.
 // Beside someone: it sits down facing them and looks up (the filmed sit and
@@ -417,12 +421,13 @@ const sitBy = (who, at) => async (d) => {
 };
 // On the sofa beside him: it kneads, then settles.
 const sofaTime = async (d) => {
+  d.face(WU_AT);
   d.nod('wu');
   d.pose('knead');
   await d.wait(3.5);
   d.pose('rest');
   d.purr(true);
-  await d.wait(4);
+  await d.wait(4 + LIE);
   d.purr(false);
 };
 
@@ -494,17 +499,19 @@ const LAMPS = [
   { id: 'candle', at: [-2.97, 0.52, -2.84], color: 'rgba(255,206,130,0.95)', size: 0.12, strength: 0.9, flicker: 0.25, lamp: 0.9 },
   { id: 'bedroom', at: [-7.08, 2.27, -8.29], color: 'rgba(255,214,160,0.85)', size: 0.22, strength: 0.6, lamp: 2.0 }
 ];
-// Beside Lin on the rug (she sits at HD(4.6, 0.05)), clear of the bowls.
-const LIN_AT = HD(4.6, 0.05), LIN_SIDE = HD(4.6, 0.5), SOFA_AT = HD(3.7, -1.62, 0.46);
+// Beside Lin on the rug (she sits at HD(4.6, 0.05)), clear of the bowls. On the sofa, by Wu (he sits at
+// HD(4.3, -1.8), legs crossed): the free cushion on the camera's side of him, far enough that the cat is
+// seen on the seat and not over his lap (every seat spot near him lies in front of him in this view).
+const LIN_AT = HD(4.6, 0.05), LIN_SIDE = HD(4.6, 0.5), WU_AT = HD(4.3, -1.8, 0.46), SOFA_AT = HD(3.85, -1.68, 0.46);
 const SEATED = [
-  { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5168, 0.967], shadow: 0.45 },
+  { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: WU_AT, height: 0.78, anchor: [0.5168, 0.967], shadow: 0.45 },
   { id: 'lin', src: 'people/lin-sofa.webp', frames: SOFA, at: HD(4.6, 0.05), height: 0.78, anchor: [0.5321, 0.9662], shadow: 0.5, block: { r: 0.22, h: 0.8 } }
 ];
 // The cat's own things in the house, as the clips draw them (their first frames).
 const HOUSE_PROPS = [
-  { id: 'bowl', src: 'people/prop-bowl-v.webp', at: ahead(BOWL_AT, 0.216), height: 0.0913, anchor: [0.5, 0.995], shadow: 0.18, block: { r: 0.085, h: 0.1 } },
-  { id: 'water', src: 'people/prop-water-v.webp', at: ahead(WATER_AT, 0.1858), height: 0.0955, anchor: [0.5, 0.995], shadow: 0.18, block: { r: 0.093, h: 0.1 } },
-  { id: 'tray', src: 'people/prop-tray-v.webp', at: ahead(TRAY_AT, 0.2434), height: 0.1304, anchor: [0.5, 0.995], shadow: 0.42, block: { r: 0.192, h: 0.15 } }
+  { id: 'bowl', src: 'people/prop-bowl-v.webp', at: ahead(BOWL_AT, 0.18, 0.045), height: 0.0698, anchor: [0.5, 0.995], shadow: 0.18, block: { r: 0.07, h: 0.1 } },
+  { id: 'water', src: 'people/prop-water-v.webp', at: ahead(WATER_AT, 0.1913), height: 0.0955, anchor: [0.5, 0.995], shadow: 0.18, block: { r: 0.093, h: 0.1 } },
+  { id: 'tray', src: 'people/prop-tray-v.webp', at: ahead(TRAY_AT, 0.3034), height: 0.1304, anchor: [0.5, 0.995], shadow: 0.42, block: { r: 0.192, h: 0.15 } }
 ];
 // Two taps with a paw on a target. The filmed action (tap2v, ktap2v) lifts
 // the paw while the target waits; each of the player's taps brings it down
@@ -841,7 +848,7 @@ export const ACTS = [
       await d.beat({ id: 'bed', hint: '去她那半边床', verb: '趴下', at: BED_HER, radius: 0.3, dy: 0.3 });
       d.busy(true);
       d.pose('rest');
-      await d.wait(5.5);
+      await d.wait(5.5 + LIE);
       d.grade('night', 2);
       await d.wait(2);
       d.pose(null);
@@ -1225,7 +1232,7 @@ export const ACTS = [
       await d.wait(3);
       d.pose('rest');
       d.purr(true);
-      await d.wait(5);
+      await d.wait(5 + LIE);
       await d.card({ title: '晚安。', line: '明天也一起回家。' }, { seconds: 5.5 });
       d.purr(false);
     }
