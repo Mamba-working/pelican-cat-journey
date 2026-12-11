@@ -69,7 +69,8 @@ export const PAGES = [
   { id: 'tianai', kind: 'memory', title: '甜爱路', photo: R + 'gold-1.webp', pop: R + 'pop-tianai.webp', frame: [0.3, 0.16, 0.4, 0.58], stills: [R + 'gold-1.webp', R + 'gold-2.webp'], item: 'booklet', tilt: -1,
     note: '在上海虹口甜爱路领证。她拍照的时候很开心。他看起来有点拘谨，其实心里也一样高兴。',
     back: '其实那天我也很高兴。' },
-  { id: 'commute', kind: 'memory', title: '下班', photo: R + 'wheels-1.webp', pop: R + 'pop-commute.webp', frame: [0.3, 0.22, 0.36, 0.44], clip: CLIP('reunion'), item: 'bell', tilt: 1,
+  // (No clip: the ride home was drawn from the account, never filmed. The metro reunion is the station's memory.)
+  { id: 'commute', kind: 'memory', title: '下班', photo: R + 'wheels-1.webp', pop: R + 'pop-commute.webp', frame: [0.3, 0.22, 0.36, 0.44], stills: [R + 'wheels-1.webp'], item: 'bell', tilt: 1,
     note: '下班的路上，她骑哈啰，他骑美团。她先跑，他在后面拼命蹬，很快追平，一起到家。',
     back: '追上你，一起回家。' },
   { id: 'station', kind: 'memory', title: '出站口', photo: R + 'platform-2.webp', pop: R + 'pop-station.webp', frame: [0.33, 0.33, 0.34, 0.38], flip: true, item: 'ticket', tilt: -2,
@@ -747,7 +748,7 @@ export const ACTS = [
           await d.add('durian', { src: 'album/items/durian.webp', at: HD(2.55, 1.2), height: 0.13, shadow: 0.4, block: { r: 0.09, h: 0.15 } });
           d.extra({ id: 'durian', verb: '闻一闻', at: HD(2.4, 0.95), label: HD(2.55, 1.2, 0.15), radius: 0.22, async run(dd) {
             dd.face(HD(2.55, 1.2));
-            dd.pose('scrub', { act: 'sniff', from: 22, to: 101 });
+            dd.pose('scrub', { act: 'sniff', from: 'reach', to: 'done' });
             await dd.wait(3.3);
             dd.pose(null);
             dd.say('……（猫闻了一下，嫌弃地退开了）', 3);
@@ -874,7 +875,7 @@ export const ACTS = [
       d.gait(null);
       d.busy(true);
       // The filmed collapse (collapsev): it stops, its legs give, it curls up, and stays so.
-      d.pose('scrub', { act: 'collapse', from: 22, to: 124 });
+      d.pose('scrub', { act: 'collapse', from: 'standing', to: 'curled' });
       d.wind(0.85);
       await d.wait(4.6);
       await d.card({}, { seconds: 1.6, white: true });
@@ -934,7 +935,7 @@ export const ACTS = [
     ],
     async script(d) {
       d.busy(true);
-      d.pose('scrub', { act: 'collapse', from: 124, to: 124 });
+      d.pose('scrub', { act: 'collapse', from: 'curled', to: 'curled' });
       d.wind(0.75);
       // The two of them, kept out of sight until the view comes back from the palm.
       // In the torch's light they keep their own colours, whatever the night does to the valley.
@@ -998,18 +999,18 @@ export const ACTS = [
       d.wind(0.4);
       await d.wait(1.6);
       // It opens its eyes, lifts its head, and gets to its feet.
-      d.pose('scrub', { act: 'collapse', from: 124, to: 62, rate: 0.6 });
+      d.pose('scrub', { act: 'collapse', from: 'curled', to: 'lying', rate: 0.6 });
       await d.wait(4.8);
-      d.pose('scrub', { act: 'collapse', from: 62, to: 24, rate: 0.7 });
+      d.pose('scrub', { act: 'collapse', from: 'lying', to: 'standing', rate: 0.7 });
       await d.wait(2.6);
       d.snow(0.25, 1.5);
       // It sits down, facing where they came from (the filmed sit).
       d.face(ENDING.hand);
-      d.pose('scrub', { act: 'sitc', from: 0, to: 50 });
+      d.pose('scrub', { act: 'sitc', from: 'standing', to: 'seated' });
       await d.wait(2.5);
       // Right in on it: a hand comes down into the light, palm up, and waits.
       seeWu();
-      d.pose('scrub', { act: 'tapc', from: 0, to: 22 });
+      d.pose('scrub', { act: 'tapc', from: 'seated', to: 'ready' });
       d.frame(3.1);
       await d.wait(2.6);
       await d.hand.come(ENDING.hand, ENDING.handFrom, 0.3, { seconds: 2.6, dark: true, tilt: 0.3 });
@@ -1020,8 +1021,8 @@ export const ACTS = [
       const tHand = d.target(palm, { ring: 34 });
       d.hint('碰两下');
       await d.touchTwice(tHand, async (n) => {
-        // The filmed tap: the paw comes down on the palm at frame 43.
-        d.pose('scrub', { act: 'tapc', from: 29, to: 49 });
+        // The filmed tap: the paw lifts and comes down on the palm.
+        d.pose('scrub', { act: 'tapc', from: 'lift', to: 'done' });
         await d.wait(0.54);
         d.call(n);
         d.ripple(palm().toArray());
@@ -1043,7 +1044,7 @@ export const ACTS = [
       d.wind(0.3);
       await d.wait(1.4);
       // It looks up along the arm (the drawn look-up, every third drawing: eight a second).
-      d.pose('scrub', { act: 'lookc', from: 0, to: 33, rate: 1 / 3 });
+      d.pose('scrub', { act: 'lookc', from: 'ahead', to: 'up', rate: 1 / 3 });
       d.say('两下。有人回答了。', 3.2);
       await d.wait(2.8);
       // Back from the palm to the two of them in the snow, as the tune rises.

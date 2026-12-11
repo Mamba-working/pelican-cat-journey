@@ -1210,15 +1210,21 @@ function poseHints(motion, dt) {
   switch (pose.kind) {
     case 'rest': motion.rest = smoother(clamp(t / 0.9, 0, 1)); motion.curl = 1; break;
     case 'knead': motion.rest = 0.3 * smoother(clamp(t / 0.6, 0, 1)); motion.reach = 0.28 + 0.5 * Math.max(0, Math.sin(t * 6.2)); motion.act = 'knead'; break;
-    // Drawn as their own actions (spritecat.js ATLAS): at the bowl, the water, the tray.
-    case 'eat': case 'drink': case 'dig': motion.act = pose.kind; break;
     case 'reach': motion.reach = 0.95 * Math.sin(Math.PI * clamp(t / 1.3, 0, 1)); break;
     case 'paw': motion.reach = 0.75 * smoother(clamp(t / 0.7, 0, 1)); break;
     case 'look': motion.glance = 0.25 * Math.sin(t * 1.3); break;
     case 'crouch': motion.rest = 0.38 * smoother(clamp(t / 0.6, 0, 1)); break;
-    // Drawn actions of their own (spritecat.js SETS): looking up, collapsing in the snow.
-    case 'lookup': case 'collapse': case 'sniff': motion.act = pose.kind; break;
-    case 'scrub': { const span = pose.to - pose.from; motion.act = pose.act; motion.frame = pose.from + Math.sign(span) * Math.min(Math.abs(span), Math.floor(t * 24 * (pose.rate ?? 1))); break; }
+    case 'scrub': {
+      // From and to: frames, or the action's own named ones (its card's marks).
+      const at = (v) => (typeof v === 'string' ? cat.mark?.(pose.act, v, body.age) ?? 0 : v);
+      const from = at(pose.from), span = at(pose.to) - from;
+      motion.act = pose.act;
+      motion.frame = from + Math.sign(span) * Math.min(Math.abs(span), Math.floor(t * 24 * (pose.rate ?? 1)));
+      break;
+    }
+    // Any other pose is a drawn action of its own (eating, digging, looking up, whatever a card says
+    // it draws): a new action needs its card, not a line here.
+    default: motion.act = pose.kind;
   }
 }
 
@@ -1239,7 +1245,8 @@ const D = {
   show: (id, seconds) => figures.show(id, seconds),
   hide: (id, seconds) => figures.hide(id, seconds),
   travel: (id, points, speed, opts) => figures.travel(id, points, speed, opts),
-  // A pose, by name; a 'scrub' plays a drawn action's frames from..to (24 a second, `rate` times; backwards when `to` is the lower) and holds the last.
+  // A pose, by name; a 'scrub' plays a drawn action's frames from..to (numbers, or the names its card
+  // marks them by; 24 a second, `rate` times; backwards when `to` is the earlier) and holds the last.
   pose(kind, opts = {}) { pose = kind ? { kind, t: 0, ...opts } : null; },
   // A thing that takes up floor (a bowl, the tray) lets the cat right up to it
   // while it uses it, and takes its floor back after.
@@ -1422,8 +1429,8 @@ function found(item, from) {
 async function pickUp(t) {
   D.face(t.at);
   await wait(0.3);
-  // The filmed tap: the paw lifts and comes down on the thing (frame 43).
-  pose = { kind: 'scrub', act: 'tap', from: 26, to: 50, t: 0 };
+  // The filmed tap: the paw lifts and comes down on the thing.
+  pose = { kind: 'scrub', act: 'tap', from: 'lift', to: 'done', t: 0 };
   await wait(0.72);
   const s = toScreen(V(t.at[0], t.at[1] + t.height * 0.5, t.at[2]));
   figures.hide(`thing-${t.id}`, 0.12);

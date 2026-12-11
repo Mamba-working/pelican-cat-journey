@@ -30,58 +30,24 @@ const SETS = {
     back: { walk: 'kwalk-back', run: 'kwalk-back', idle: 'kidle-back' }
   }
 };
-// The high-frame drawings of the grown cat (tools/anim_pipeline.py +
-// tools/pack_atlas.py, sprites/atlas/), by view. A pose found here is drawn
-// from the atlas; anything else still from the strips above.
+// The high-frame drawings (sprites/atlas/) come with their cards
+// (sprites/actions.json, copied into the atlas index by tools/pack_atlas.py):
+// which age, view and poses an action draws, its stride, its size against the
+// others, the frame it holds standing still, the clip that leads into it. So
+// a new action is a card and a pack; nothing here names a clip. A pose found
+// in the cast (below, built from the cards) is drawn from the atlas; anything
+// else still from the strips above.
 // Three views are drawn: from the side, and three-quarter from the front and
-// from the back ("front" and "back" below). The side gaits were filmed with
-// the camera still and the cat really crossing the picture (walkx, trotx), so
-// their strides are the ones the paws make on the floor; the full run (runv)
-// is a gallop, for the long run of chapter 5. The three-quarter walks are the
-// drawn ones (twelve drawings and their in-betweens): filmed from the front
-// the cat's face came out a stranger's, long in the muzzle and small in the
-// eye, so nothing that shows its face is taken from film without the
-// reference sheet's front view beside it.
-const ATLAS = {
-  side: { walk: 'walkx', run: 'trotx', gallop: 'runv', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv', tapc: 'tapc', lookc: 'lookupc', sitc: 'sitc' },
-  front: { walk: 'walkfront12', run: 'walkfront12', idle: 'walkfront12' },
-  back: { walk: 'walkback12', run: 'walkback12', idle: 'walkback12' }
-};
-// Standing still three-quarter on, the grown cat holds the walk's own standing
-// drawing (this frame) and only breathes: the old drawn idles from those
-// angles are another cat's proportions (a head half as big again).
-const HOLD = { walkfront12: 0, walkback12: 0 };
-// Drawings whose cat came out a different size from the rest of its set, and
-// what brings them level (measured at the back line and the ears against the
-// kitten's drawn strips, which the sister's match; tools/pack_atlas.py's bell
-// rule cannot tell, the filmed kitten's bell being drawn bigger).
-const SIZE = { kwalkx: 0.88, kcrawlx: 0.88, kcrawlv: 0.88, ktap2v: 0.88, khopv: 0.88, kwalkfq: 0.88, kwalkbq: 0.79 };
-// Which way an atlas drawing faces across the picture (1: right), when not right.
-const FACE = { walkfront12: -1, kwalkfq: -1 };
-// The kitten's own gaits (chapters 1 and 2), drawn as big as the grown cat's
-// in the atlas and made small by the body's size, as its strips are: filmed
-// from the side, a small upright walk (kwalkx), a quick low scurry when it
-// runs (kcrawlx: frightened, it runs crouched) and a slow creep when the
-// script asks for one (kcrawlv); three-quarter from the front and the back,
-// the drawn walks with in-betweens (kwalkfq, kwalkbq: tools/strip_inbetween.py).
-const ATLAS_KITTEN = {
-  side: { crawl: 'kcrawlv', walk: 'kwalkx', run: 'kcrawlx', tap: 'ktap2v' },
-  front: { walk: 'kwalkfq', run: 'kwalkfq' },
-  back: { walk: 'kwalkbq', run: 'kwalkbq' }
-};
-// Played once before a pose's loop when the cat was on its feet: sitting
-// down before sitting, or before washing (it washes sitting).
-const INTRO = { sit: 'sitdownv', lick: 'sitdownv' };
+// from the back ("front" and "back"). The side gaits were filmed with the
+// camera still and the cat really crossing the picture, so their strides are
+// the ones the paws make on the floor. The three-quarter walks are the drawn
+// ones (twelve drawings and their in-betweens): filmed from the front the
+// cat's face came out a stranger's, long in the muzzle and small in the eye,
+// so nothing that shows its face is taken from film without the reference
+// sheet's front view beside it.
 const STANDING = new Set(['idle', 'walk', 'run']);
-// Ground covered by one cycle of a gait, in standing heights.
-// The video gaits were measured: the walk by how fast a planted paw slides
-// back under the body (tools/video_to_anim.py --track --cycle; the clip's
-// stride), the run from its cycle at the game's running speed.
-// A three-quarter walk steps at the side walk's own rate (the same cat at
-// the same pace), so it takes the side walk's measured stride.
-const STRIDE = { runv: 1.84, walk12: 1.15, run12: 1.7, walkfront12: 0.673, walkback12: 0.673, kwalkfq: 0.664, kwalkbq: 0.664, shiverv: 0.8, kcrawlv: 0.4 };
-// A jump's three parts in its strip's frames (first and last of each).
-const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] }, jumpup12: { gather: [4, 8], air: [9, 19], land: [20, 22] } };
+// A jump's three parts in an old strip's frames (first and last of each); an atlas action's are on its card.
+const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] } };
 // The standing cat is this tall in the model's own units (catlook.js HEIGHT),
 // and a strip's "h" is that height in its pixels; under the ground line every
 // frame keeps this many pixels of margin (tools/sprites.py).
@@ -97,10 +63,6 @@ const ROUND = new Set(['walk', 'run', 'idle']);
 // walk: between the walking and running speeds of each age (story.js STAGES),
 // a grown cat's 0.42 and 1.0, a kitten's 0.51 and 0.79.
 const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 0.65 };
-// Three-quarter from the front or the back there is no trot drawn: the walk
-// serves the run, a little brisker (a longer stride than its own would have
-// it scurry at the run's speed).
-const RUN_STRIDE = { walkfront12: 1.15, walkback12: 1.15, kwalkfq: 1.0, kwalkbq: 1.0 };
 // Which drawing a heading takes, and how far its card turns with the body.
 // A heading is an angle from straight across the screen: 0 across, a quarter
 // turn toward the camera or away from it. The side drawing serves up to
@@ -298,6 +260,9 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   // paws, packed by group (tools/pack_atlas.py). The core group is loaded at
   // once; a chapter asks for the others it uses (need) and the rest are let
   // go, so a phone holds only a few pages at a time.
+  const CAST = { adult: { side: {}, front: {}, back: {} }, kitten: { side: {}, front: {}, back: {} } };
+  // Young cats are drawn as the grown cat.
+  const cast = (age) => CAST[age === 'kitten' ? 'kitten' : 'adult'];
   const atlas = await fetch(base + 'atlas/cat.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const pages = [], ready = new Set(), loading = new Map();
   const groupPages = atlas?.groups ?? (atlas ? { core: atlas.pages.map((_, i) => i) } : {});
@@ -322,7 +287,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     await loadGroup('core');
     for (const [name, a] of Object.entries(atlas.actions)) {
       // Model units per atlas pixel (an action packed with more pixels, res, has smaller ones).
-      const k = (STAND / (atlas.unit * (a.res ?? 1))) * (SIZE[name] ?? 1);
+      const k = (STAND / (atlas.unit * (a.res ?? 1))) * (a.size ?? 1);
       const frames = a.frames.map(([page, x, y, w, h, ox, oy]) => {
         const fw = w * k, fh = h * k, x0 = ox * k, y0 = -(oy + h) * k;
         // The page's texture is read when the frame is shown (it may have been let go and loaded again).
@@ -333,10 +298,19 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       let root = null;
       if (a.adv) {
         const R = [0];
-        for (const v of a.adv) R.push(R[R.length - 1] + (v * (SIZE[name] ?? 1)) / (atlas.unit * (a.res ?? 1)));
+        for (const v of a.adv) R.push(R[R.length - 1] + (v * (a.size ?? 1)) / (atlas.unit * (a.res ?? 1)));
         root = { R, total: R[R.length - 1] };
       }
-      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : STRIDE[name], root, face: FACE[name] ?? 1, jump: JUMP[name] };
+      // Its stride: measured (root), or its card's (a three-quarter walk steps at the side walk's own
+      // rate, so it takes that walk's measured stride; runStride when it serves the run, a little brisker).
+      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : a.stride, runStride: a.runStride, root, face: a.face ?? 1, jump: a.jump, hold: a.hold, intro: a.intro, marks: a.marks ?? {} };
+      // The cast: which action draws a pose, for each age and view. And what a pose is, from what draws it.
+      for (const pose of a.as ?? []) {
+        CAST[a.age ?? 'adult'][a.view ?? 'side'][pose] = name;
+        if (a.gait) GAITS.add(pose);
+        if (a.lying) LYING.add(pose);
+        if ((a.view ?? 'side') !== 'side') ROUND.add(pose);
+      }
     }
   }
   // A drawing to use now: an atlas action only once its group is in.
@@ -432,7 +406,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }
 
   function pick(motion, age) {
-    if (motion.act && (has((age === 'kitten' ? ATLAS_KITTEN : ATLAS).side[motion.act]) || SETS[age === 'kitten' ? 'kitten' : 'adult'].side[motion.act])) return motion.act;
+    if (motion.act && (has(cast(age).side[motion.act]) || SETS[age === 'kitten' ? 'kitten' : 'adult'].side[motion.act])) return motion.act;
     if (motion.jump !== undefined) return 'jump';
     if ((motion.wiggle ?? 0) > 0.02) return 'gather';
     if ((motion.rest ?? 0) > 0.55 && motion.curl) return 'curl';
@@ -443,7 +417,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     if (pace > 0.05 && motion.crawl) return 'crawl';
     if (pace > 0.05 && motion.shiver) return 'shiver';
     // The full run (a gallop) is asked for (the long run of chapter 5); it has a drawing only for the grown cat.
-    if (pace > 0.05 && motion.gallop && age !== 'kitten' && has(ATLAS.side.gallop)) return 'gallop';
+    if (pace > 0.05 && motion.gallop && age !== 'kitten' && has(CAST.adult.side.gallop)) return 'gallop';
     if (pace > 0.05) return pace > (RUN_PACE[age] ?? RUN_PACE.adult) ? 'run' : 'walk';
     const k = motion.idle?.kind;
     if (k === 'sit' || k === 'yawn') return 'sit';
@@ -453,7 +427,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }
 
   function stripFor(pose, age) {
-    const drawn = has((age === 'kitten' ? ATLAS_KITTEN : ATLAS)[st.view]?.[pose]);
+    const drawn = has(cast(age)[st.view]?.[pose]);
     if (drawn) return drawn;
     const set = SETS[age === 'kitten' ? 'kitten' : 'adult'];
     const name = pose === 'gather' ? set.side.jump : set[st.view]?.[pose] ?? set.side[pose] ?? set.side.idle;
@@ -519,6 +493,12 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       layShade(S, tmp.set(lay.x, groundY + lift, lay.z), lay.yaw, normal, SHADE.span * STAND, lay.scale, cam);
       shade.visible = root.visible !== false;
     },
+    // A named frame of the action that draws a pose (its card's marks), for a script to scrub between.
+    mark(pose, name, age = 'adult') {
+      const m = strips[cast(age).side[pose]]?.marks?.[name];
+      if (m === undefined) console.warn('没有这个帧标记', pose, name);
+      return m ?? 0;
+    },
     // The atlas groups a chapter uses (besides core): loaded now, the others let go.
     async need(groups = []) {
       const want = new Set(['core', ...groups]);
@@ -538,7 +518,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       view(root.parent ? root.parent.rotation.y : 0, pose, dt);
       // Upright, facing the camera, turned with the body (view).
       const yaw = Math.atan2(cam.x - here.x, cam.z - here.z) + st.turn;
-      if (pose !== st.pose) st.intro = STANDING.has(st.pose) && age !== 'kitten' ? has(INTRO[pose]) : null;
+      // Played once before a pose's loop when the cat was on its feet (its card's intro): sitting down before sitting, or before washing.
+      if (pose !== st.pose) st.intro = STANDING.has(st.pose) ? has(strips[cast(age).side[pose]]?.intro) : null;
       // A new pose or view cuts straight to its drawing, as drawn animation
       // does; two drawings dissolving into each other read as a double exposure.
       let s = stripFor(pose, age);
@@ -567,7 +548,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
         // Distance over the drawn stride: the paws keep to the floor. A gait
         // measured from the side counts only the way along its card (what
         // its paws were measured against); the others, all the ground covered.
-        const stride = (!s.root && pose === 'run' && RUN_STRIDE[s.name]) || s.stride;
+        const stride = (!s.root && pose === 'run' && s.runStride) || s.stride;
         const along = s.root ? mx * Math.cos(yaw) - mz * Math.sin(yaw) : Math.hypot(mx, mz);
         st.cycle += Math.abs(along) / (stride * H);
         if (s.root) {
@@ -584,8 +565,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
           f = Math.floor(p);
           u = p - f;
         }
-      } else if (pose === 'idle' && HOLD[s.name] !== undefined) {
-        f = HOLD[s.name];
+      } else if (pose === 'idle' && s.hold !== undefined) {
+        f = s.hold;
       } else if (motion.frame != null && s.atlas) f = clamp(motion.frame, 0, s.n - 1);
       else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
       else {
@@ -608,7 +589,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       const below = Math.max(BELOW, -box.lo);
       U.card.value.set(box.w, box.h + below, below);
       // A held standing drawing breathes a little, so it is not a still.
-      const breath = pose === 'idle' && HOLD[s.name] !== undefined ? 1 + 0.008 * Math.sin(time * 2.3) : 1;
+      const breath = pose === 'idle' && s.hold !== undefined ? 1 + 0.008 * Math.sin(time * 2.3) : 1;
       card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + below) * (1 - 0.1 * sq) * breath, 1);
       U.mirror.value = st.side;
       // Seen from the front or the back, the drawing's lowest paws are the
