@@ -1,0 +1,25 @@
+stage3d/game.js
+  s_ffec89ee30eca3::t_af9d2de2ead3fe 1217-1227,1248-1249,1432-1433
+stage3d/spritecat.js
+  s_ffec89ee30eca3::t_244774a27e6d25 33-39,41-47,49-50,263-265,290,301,304-313,409,420,430,496-501,521-522,551,568-569,592
+stage3d/sprites/atlas/cat.json
+  s_ffec89ee30eca3::t_b3de28cbb89ae8 1
+stage3d/story.js
+  s_ffec89ee30eca3::t_b57ae165ea7abc 72-73,751,878,938,1002,1004,1009,1013,1024-1025,1047
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "500acc60751fa63801c820448ba009bd9d2d8d03",
+  "prompts": {},
+  "sessions": {
+    "s_ffec89ee30eca3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "673309b7-3f0b-4821-8c25-969319e586ba",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
