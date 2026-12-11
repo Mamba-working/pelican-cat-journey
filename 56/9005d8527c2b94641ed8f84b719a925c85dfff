@@ -1,0 +1,19 @@
+stage3d/game.js
+  s_ffec89ee30eca3::t_a2dd0e84b795de 464-465
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.54-trip",
+  "base_commit_sha": "569005d8527c2b94641ed8f84b719a925c85dfff",
+  "prompts": {},
+  "sessions": {
+    "s_ffec89ee30eca3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "673309b7-3f0b-4821-8c25-969319e586ba",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Mamba-working <Mamba-working@users.noreply.github.com>"
+    }
+  }
+}
