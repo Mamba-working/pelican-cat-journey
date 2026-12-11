@@ -11,8 +11,10 @@
 import * as THREE from 'three';
 import { SecondOrder } from './dynamics.js';
 import { UNDER } from './backdrop.js';
+import { makeShade, layShade } from './shade.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const tmp = new THREE.Vector3(), to = new THREE.Vector3(), lamp = new THREE.Vector3();
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const smooth = (x) => x * x * (3 - 2 * x);
 const clamp = THREE.MathUtils.clamp;
@@ -54,10 +56,23 @@ const SEGMENTS = [10, 32];
 // The front-layer card reaches this far past the picture (in standee heights),
 // so the figure never leans or rises out of it.
 const PAD = 0.035;
-// Contact shadow strength and depth (a share of its width). A standee's is
-// drawn right under it; a rider's is drawn over the road against the coarse
-// collision mesh, which would cut a deep, dark one at every bump.
+// Contact shadow strength and depth (a share of its width), for what keeps a
+// round one: a rider is drawn over the road against the coarse collision
+// mesh, which would cut a deep, dark one at every bump; a picture held up in
+// the air (the hand) has no foot to throw one from.
 const SHADOW = { standee: [0.7, 0.75], rider: [0.45, 0.32] };
+// A standee standing or sitting on something throws its own silhouette's
+// shadow (shade.js, as the drawn cat does): how dark under what touches the
+// ground, how dark the cast at most and how much more where one side of the
+// room is the lit one, its colour, and how far round its foot it reaches (in
+// standee heights). A lamp near it (game.js lampLight) casts it away from the
+// lamp, as dark as `lamp` at full strength, never from lower than `low` (a
+// candle at the height of a seated figure's chest would lay it across the
+// whole room). The contact spreads `spread` standee heights in depth, and the
+// shadow lies `lift` above the foot, so the collision mesh's coarse bumps (a
+// sofa's cushions) do not cut it into steps.
+const SHADE = { contact: 0.8, cast: [0.2, 0.25], lamp: 0.35, low: 0.55, dark: [0.4, 0.3, 0.25], span: 2.4, spread: 0.12, lift: 0.04 };
+const UP = new THREE.Vector3(0, 1, 0);
 // The floor's shade on a standee's feet: how dark at the soles, how much of
 // the floor's colour, and how high it reaches by default (standee heights).
 const FEET = { dark: 0.76, colour: 0.3, reach: 0.12 };
@@ -272,7 +287,10 @@ const fragmentShader = `
       }
     }
     // Discarded last, so the mipmapped lookups above keep their derivatives.
-    if (soft < 0.5 ? t.a < 0.5 || bayer(gl_FragCoord.xy) > opacity : a < 0.003) discard;
+    // What is drawn marks the stencil that keeps the shadows on the ground off
+    // the figure; its nearly clear fringe must not, or a ring of unshadowed
+    // ground would shine round it (a feathered picture fades on its own).
+    if (soft < 0.5 ? t.a < 0.5 || bayer(gl_FragCoord.xy) > opacity : a < (feather.y > 0.0 ? 0.003 : 0.3)) discard;
     a = soft < 0.5 ? 1.0 : a * opacity;
     gl_FragColor = vec4(e * a, a);
   }`;
@@ -382,7 +400,9 @@ export class Figures {
       neck: { value: new THREE.Vector3(...at(rig.neck || [0.5, 2]), rig.neck?.[2] || 1) },
       edge: { value: new THREE.Vector2(...(rig.edge ? rig.edge.map((u) => (u - anchor[0]) * aspect) : [1e3, 1e3 + 1])) }
     };
-    const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader, transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide });
+    // Its pixels mark the stencil, so the shadows on the ground (its own, the cat's) stay off it (shade.js).
+    const mark = spec.paint ? {} : { stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp };
+    const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader, transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, ...mark });
     const depthMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader: depthShader, colorWrite: false, side: THREE.DoubleSide });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.scale.set(spec.height * (spec.flip ? -1 : 1), spec.height, spec.height);
@@ -394,11 +414,20 @@ export class Figures {
     mesh.add(depth);
     const holder = new THREE.Group();
     holder.add(mesh);
-    // The shadow stands apart from the holder: over the cached painting it is
-    // drawn with the standees' front layers, the figure itself after it.
-    let shadow = null;
+    // The shadow stands apart from the holder. A silhouette's lies on the
+    // ground after the collision mesh's depth, so the furniture in front of it
+    // covers it; a round one is drawn, over the cached painting, with the
+    // standees' front layers, the figure itself after it.
+    let shadow = null, shade = null;
     const [dark, deep] = SHADOW[spec.paint ? 'rider' : 'standee'];
-    if (spec.shadow) {
+    if (spec.shadow && !spec.paint && spec.shade !== false) {
+      shade = makeShade({
+        mapA: { value: tex }, rectA: U.cell, mirror: U.flip,
+        fitA: { value: new THREE.Vector4(1 / aspect, 1, 0, 1) }, offA: { value: new THREE.Vector2(anchor[0], 1 - anchor[1]) }
+      }, { height: 1, dark: SHADE.dark, contact: SHADE.contact, extra: { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc } });
+      shade.U.depthSpread.value = SHADE.spread;
+      this.scene.add(shade.mesh);
+    } else if (spec.shadow) {
       shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex, color: 0x2a170c, transparent: true, depthWrite: false, opacity: dark }));
       shadow.rotation.x = -Math.PI / 2;
       shadow.scale.set(spec.shadow, spec.shadow * deep, 1);
@@ -409,7 +438,7 @@ export class Figures {
     const seed = [...id].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) % 9973, 7) / 9973;
     const f = {
       // picture: the loaded image itself (the texture holds its cleaned pixels).
-      id, spec, holder, mesh, depth, mat, depthMat, U, tex, picture, shadow, dark, aspect,
+      id, spec, holder, mesh, depth, mat, depthMat, U, tex, picture, shadow, shade, dark, aspect,
       start: Math.floor(seed * 1000),
       pos: V(...(spec.at || [0, 0, 0])),
       height: spec.height,
@@ -423,7 +452,7 @@ export class Figures {
       state: { travel: 0, phase: 0, speed: 0, lean: 0 },
       block: spec.block || null,
       // The room's light on it, eased toward what the painting shows.
-      lit: !spec.paint && { feet: new THREE.Vector3(1, 1, 1), side: 0, at: -1, from: V(), key: new THREE.Vector3(0, 0.55, 0.83), keyK: 0, bounce: new THREE.Color(0, 0, 0), scene: new THREE.Color(1, 1, 1) },
+      lit: !spec.paint && { feet: new THREE.Vector3(1, 1, 1), side: 0, at: -1, from: V(), key: new THREE.Vector3(0, 0.55, 0.83), keyK: 0, bounce: new THREE.Color(0, 0, 0), scene: new THREE.Color(1, 1, 1), toLight: new THREE.Vector3(0.5, 0.7, -0.4).normalize(), castK: SHADE.cast[0] },
       life: moves && Object.values(amount).some((v) => v > 0) && {
         rig, amount, seed,
         breath: (rig.lying ? 5.2 : 4.2) * (0.93 + 0.14 * seed),
@@ -444,10 +473,11 @@ export class Figures {
     if (!f) return;
     this.backdrop.forget(f);
     this.scene.remove(f.holder);
-    if (f.shadow) {
-      this.scene.remove(f.shadow);
-      f.shadow.geometry.dispose();
-      f.shadow.material.dispose();
+    for (const m of [f.shadow, f.shade?.mesh]) {
+      if (!m) continue;
+      this.scene.remove(m);
+      m.geometry.dispose();
+      m.material.dispose();
     }
     f.mat.dispose();
     f.depthMat.dispose();
@@ -602,6 +632,12 @@ export class Figures {
       T.keyK = KEY.base + KEY.lean * Math.abs(lean);
       T.feet.set(...['r', 'g', 'b'].map((c) => FEET.dark * (1 + FEET.colour * (clamp(P.floor[c] / g, 0.5, 1.8) - 1))));
       T.bounce.setRGB(...['r', 'g', 'b'].map((c) => BOUNCE * clamp(P.floor[c] / g, 0.5, 1.8) * clamp(g * 1.4, 0.25, 1)));
+      // Its shadow falls away from the brighter side of the whole room and
+      // toward the camera (the windows and lamps of these rooms are mostly
+      // behind the figures), as the cat's (backdrop.lean).
+      const room = B.lean?.() ?? lean;
+      T.toLight.set(0.85 * room, 0.8, -0.42).normalize();
+      T.castK = SHADE.cast[0] + SHADE.cast[1] * Math.abs(room);
       // The light of the whole picture, half its colour: the room's warmth or the night's blue on the figure.
       if (B.average?.(P.all)) {
         const sl = Math.max(lum(P.all), 0.04);
@@ -644,6 +680,7 @@ export class Figures {
       // Stand upright, face the camera.
       f.mesh.rotation.y = Math.atan2(camPos.x - f.pos.x, camPos.z - f.pos.z);
       f.mesh.scale.set(f.height * f.flip, f.height, f.height);
+      if (f.shade) this.shadeOf(f, dt, camPos);
       if (f.spec.paint) {
         const c = f.tex.userData.canvas;
         const g = c.getContext('2d');
@@ -659,6 +696,31 @@ export class Figures {
       }
       this.apply(f);
     }
+  }
+
+  // The silhouette's shadow, laid on the ground under the foot: where the
+  // figure stands, or the ground it left on a hop (floorY), the drawing lifted
+  // off it by as much. The room's light, or a lamp near enough, throws it.
+  shadeOf(f, dt, camPos) {
+    const S = f.shade, U = S.U, floor = f.floorY ?? f.pos.y, T = f.lit;
+    U.rise.value = Math.max(0, f.pos.y - floor) / f.height;
+    U.contact.value = SHADE.contact * f.opacity;
+    layShade(S, tmp.set(f.pos.x, floor + SHADE.lift * f.height, f.pos.z), f.mesh.rotation.y, UP, SHADE.span, f.height, camPos);
+    let castK = T ? T.castK : SHADE.cast[0];
+    to.copy(T ? T.toLight : U.toLight.value);
+    const L = f.lampOut;
+    if (L?.k > 0.02 && L.at) {
+      // The lamp's bearing in the card's frame: across it, up, toward the camera.
+      const yaw = f.mesh.rotation.y, w = Math.min(1, 2 * L.k);
+      lamp.copy(L.at).sub(tmp.set(f.pos.x, f.pos.y + 0.5 * f.height, f.pos.z)).normalize();
+      lamp.set(lamp.x * Math.cos(yaw) - lamp.z * Math.sin(yaw), Math.max(SHADE.low, lamp.y), lamp.x * Math.sin(yaw) + lamp.z * Math.cos(yaw)).normalize();
+      to.lerp(lamp, w).normalize();
+      castK = Math.max(castK, SHADE.lamp * w);
+    }
+    const k = 1 - Math.exp(-3 * dt);
+    U.toLight.value.lerp(to, k).normalize();
+    U.castK.value += (castK * f.opacity - U.castK.value) * k;
+    S.mesh.visible = f.holder.visible;
   }
 
   follow(f, dt, camPos) {

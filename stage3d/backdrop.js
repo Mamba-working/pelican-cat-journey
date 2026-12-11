@@ -350,6 +350,28 @@ export class Backdrop {
     return true;
   }
 
+  // Which side of the whole picture the room's light comes from, -1 (left) to
+  // 1 (right): its right third against its left third, as each figure reads
+  // the room round it. Every shadow in the scene falls by this one light (a
+  // lamp near one adds its own), so two figures side by side never throw
+  // theirs opposite ways.
+  lean() {
+    if (this.override) return this.override.lean?.() ?? 0;
+    if (!this.glance) return 0;
+    if (this.leaned !== this.glances) {
+      const G = this.glance, [w, h] = GLANCE, third = Math.floor(w / 3);
+      let l = 0, r = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < third; x++) {
+        const a = (y * w + x) * 4, b = (y * w + w - 1 - x) * 4;
+        l += 0.2126 * G[a] + 0.7152 * G[a + 1] + 0.0722 * G[a + 2];
+        r += 0.2126 * G[b] + 0.7152 * G[b + 1] + 0.0722 * G[b + 2];
+      }
+      this.leanAt = THREE.MathUtils.clamp((3 * (r - l)) / Math.max(r + l, 1e-3), -1, 1);
+      this.leaned = this.glances;
+    }
+    return this.leanAt;
+  }
+
   // Texture texels per screen pixel for this camera's view.
   texels(camera) {
     const deg = THREE.MathUtils.degToRad, buf = this.renderer.getDrawingBufferSize(new THREE.Vector2());

@@ -279,6 +279,7 @@ const lampTmp = V(), lampTo = V(), lampCam = V(), lampMid = V();
 function lampLight(p, out) {
   out.rim.setRGB(0, 0, 0);
   out.fill.setRGB(0, 0, 0);
+  out.k = 0;
   const u = current?.S.unit ?? 1;
   let best = 0, bestG = null;
   for (const g of glows.values()) {
@@ -298,6 +299,9 @@ function lampLight(p, out) {
   // How far round toward the camera the lamp is, seen from the figure.
   const front = lampTo.copy(bestG.at).sub(p).normalize().dot(lampCam.copy(camera.position).sub(p).normalize());
   const k = Math.min(best, 1);
+  // Where it is and how strongly it reaches (a standee's shadow falls away from it).
+  out.k = k;
+  (out.at ??= new THREE.Vector3()).copy(bestG.at);
   out.rim.copy(bestG.rgb).multiplyScalar(LAMP.rim * k * (1 - 0.6 * Math.max(0, front)));
   out.fill.copy(bestG.rgb).multiplyScalar(LAMP.fill * k * Math.max(0, front + 0.3));
 }
@@ -1500,16 +1504,17 @@ Object.defineProperty(D, 'set', { get: () => current?.set ?? null });
 const KITTEN_PX = 200;
 let stripMeta = null;
 const kittenH = () => 0.7 * 0.36 * (current.S.unit ?? 1) * STAGES.kitten.size;
-async function addStrip(id, name, at, { anchor = [0.5, 0.97], hidden = true, flip = false, shadow = 0.1, height = null } = {}) {
+async function addStrip(id, name, at, { anchor = [0.5, 0.97], hidden = true, flip = false, shadow = 0.1, shade = true, height = null } = {}) {
   stripMeta ??= await fetch('sprites/sprites.json').then((r) => r.json());
   const m = stripMeta[name];
-  await addFigure(id, { src: `sprites/${name}.webp`, frames: { cols: m.n, rows: 1, n: m.n, fps: m.fps }, at, height: height ?? (m.fh / KITTEN_PX) * kittenH(), anchor, hidden, flip, shadow, idle: 0 });
+  await addFigure(id, { src: `sprites/${name}.webp`, frames: { cols: m.n, rows: 1, n: m.n, fps: m.fps }, at, height: height ?? (m.fh / KITTEN_PX) * kittenH(), anchor, hidden, flip, shadow, shade, idle: 0 });
   return figures.get(id);
 }
-// Moves a standee to a point over some seconds, along an arc `arc` high.
+// Moves a standee to a point over some seconds, along an arc `arc` high;
+// `each` hears how far along it is (0 to 1) every frame.
 const tweens = [];
-function tween(f, to, seconds, arc = 0) {
-  return new Promise((resolve) => tweens.push({ f, from: f.pos.clone(), to: V(...to), arc, t: 0, dur: Math.max(seconds, 1e-3), resolve }));
+function tween(f, to, seconds, arc = 0, each = null) {
+  return new Promise((resolve) => tweens.push({ f, from: f.pos.clone(), to: V(...to), arc, each, t: 0, dur: Math.max(seconds, 1e-3), resolve }));
 }
 function updateTweens(dt) {
   for (let i = tweens.length - 1; i >= 0; i--) {
@@ -1517,9 +1522,37 @@ function updateTweens(dt) {
     w.t = Math.min(1, w.t + dt / w.dur);
     const k = w.arc ? w.t : smoother(w.t);
     w.f.pos.lerpVectors(w.from, w.to, k);
+    // The ground under a hop stays where it is; the figure rises off it.
+    w.f.floorY = w.arc ? w.f.pos.y : undefined;
     w.f.pos.y += w.arc * 4 * w.t * (1 - w.t);
-    if (w.t >= 1) { tweens.splice(i, 1); w.resolve(); }
+    w.each?.(w.t);
+    if (w.t >= 1) { tweens.splice(i, 1); w.f.floorY = undefined; w.resolve(); }
   }
+}
+// Walks a standee drawn as a gait strip to a point: up to its pace in a fifth
+// of a second, on at that pace, slowing over the last stretch so it stops on
+// the spot. Its drawing goes by the ground covered (`stride`: world units a
+// cycle of the strip), so the paws keep step with the floor at every speed
+// instead of treading at the strip's own rate while the body eases about.
+const paces = [];
+function paceTo(f, to, speed, stride) {
+  return new Promise((resolve) => paces.push({ f, from: f.pos.clone(), to: V(...to), speed, stride, d: 0, v: 0, resolve }));
+}
+function updatePaces(dt) {
+  for (let i = paces.length - 1; i >= 0; i--) {
+    const w = paces[i], total = w.from.distanceTo(w.to), a = w.speed / 0.2;
+    w.v = Math.min(w.v + a * dt, w.speed, Math.sqrt(2 * a * Math.max(0, total - w.d)) + 0.1 * w.speed);
+    w.d = Math.min(total, w.d + w.v * dt);
+    w.f.pos.lerpVectors(w.from, w.to, total > 1e-6 ? w.d / total : 1);
+    const n = w.f.spec.frames.n;
+    w.f.hold = Math.floor((w.d / w.stride) * n) % n;
+    if (w.d >= total) { paces.splice(i, 1); w.resolve(); }
+  }
+}
+// Which way across the screen a standee goes from one point to another (1: right), 0 if straight in depth.
+function acrossScreen(from, to) {
+  const a = from.clone().project(camera).x, b = V(...to).project(camera).x;
+  return Math.abs(b - a) > 1e-4 ? Math.sign(b - a) : 0;
 }
 const sis = {
   poses: { cling: 'ksis-cling', paw: 'ksis-paw', walk: 'ksis-walk', jump: 'ksis-jump' },
@@ -1535,34 +1568,44 @@ const sis = {
   pose(pose, { frame = null, once = false } = {}) {
     const prev = sis.fig(), f = sis.fig(pose);
     if (!f) return;
+    // One drawing to the next is a cut, as drawn animation steps: two
+    // drawings fading through each other read as a ghost.
     if (prev && prev !== f) {
       f.pos.copy(prev.pos);
       f.flip = prev.flip;
-      figures.hide(`sis-${sis.now}`, 0.06);
+      figures.hide(`sis-${sis.now}`, 0);
     }
     // Clinging, she faces out between two of the cage's bars, drawn holding them (never mirrored).
     if (pose === 'cling') f.flip = 1;
     f.hold = frame;
     f.onceAt = once ? gameTime : null;
-    figures.show(`sis-${pose}`, prev ? 0.06 : 0.6);
+    figures.show(`sis-${pose}`, prev ? 0 : 0.6);
     sis.now = pose;
   },
   // Faces right (1) or left (-1) across the picture.
   face(dir) { for (const p of Object.keys(sis.poses)) { const f = sis.fig(p); if (f) f.flip = p === 'cling' ? 1 : dir; } },
   at: () => sis.fig()?.pos.toArray() ?? [0, 0, 0],
   head: () => { const p = sis.fig()?.pos; return p ? V(p.x, p.y + kittenH() * (sis.now === 'cling' ? 1.25 : 0.8), p.z) : V(); },
-  async hop(to, { arc = 0.08, seconds = 0.5 } = {}) {
-    const from = sis.fig().pos;
-    sis.face(Math.sign(to[0] - from.x) || sis.fig().flip);
-    sis.pose('jump', { once: true });
-    await tween(sis.fig(), to, seconds, arc * (current.S.unit ?? 1));
+  // A hop by its own phase, not on a clock: she crouches, pushes off,
+  // stretches out over the top, reaches down, lands and settles (the strip's
+  // six drawings). Its two drawings in the air are already drawn off the
+  // floor, so the arc itself is low.
+  async hop(to, { arc = 0.045, seconds = 0.5 } = {}) {
+    sis.face(acrossScreen(sis.fig().pos, to) || sis.fig().flip);
+    sis.pose('jump', { frame: 0 });
+    await wait(0.12);
+    const f = sis.fig();
+    await tween(f, to, seconds, arc * (current.S.unit ?? 1), (t) => { f.hold = t < 0.16 ? 1 : t < 0.5 ? 2 : t < 0.84 ? 3 : 4; });
+    await wait(0.07);
+    f.hold = 5;
+    await wait(0.14);
     sis.pose('paw', { frame: 0 });
   },
   async walk(to, speed = 0.22) {
-    const from = sis.fig().pos;
-    sis.face(Math.sign(to[0] - from.x) || sis.fig().flip);
-    sis.pose('walk');
-    await tween(sis.fig(), to, Math.hypot(to[0] - from.x, to[2] - from.z) / speed);
+    sis.face(acrossScreen(sis.fig().pos, to) || sis.fig().flip);
+    sis.pose('walk', { frame: 0 });
+    const m = stripMeta[sis.poses.walk];
+    await paceTo(sis.fig(), to, speed, (m.stride ?? 1) * kittenH() * (m.h / KITTEN_PX));
     sis.pose('paw', { frame: 0 });
   },
   hide() { for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 0.4); sis.now = null; attention.delete(sis.seen); }
@@ -1589,7 +1632,8 @@ function unpair() {
 const PALM = [0.08, 0.55, 0.04];
 const hand = {
   async come(at, from, height = kittenH() * 1.55) {
-    await addStrip('hand', 'arm', from, { hidden: true, anchor: [0.27, 0.94], shadow: 0.14, height });
+    // Held out in the air, it throws no silhouette's shadow on the floor, only a faint round one.
+    await addStrip('hand', 'arm', from, { hidden: true, anchor: [0.27, 0.94], shadow: 0.14, shade: false, height });
     figures.get('hand').hold = 0;
     figures.show('hand', 0.8);
     attention.add(hand.seen);
@@ -2604,6 +2648,7 @@ const clock = new THREE.Clock();
 function update(dt) {
   tickTime(dt);
   updateTweens(dt);
+  updatePaces(dt);
   updateWallShadows(dt);
   if (!body.world) return;
   if (growth) {

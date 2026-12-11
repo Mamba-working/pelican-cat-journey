@@ -32,8 +32,18 @@ function paintLighting(image, P) {
   const sum = [0, 0, 0];
   for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += px[i + k];
   const avg = sum.map((v) => v / (px.length / 4) / 255);
+  // Which side the painting's light comes from (backdrop.lean): its right third against its left.
+  let l = 0, r = 0;
+  const third = Math.floor(W / 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < third; x++) {
+    const a = (y * W + x) * 4, b = (y * W + W - 1 - x) * 4;
+    l += 0.2126 * px[a] + 0.7152 * px[a + 1] + 0.0722 * px[a + 2];
+    r += 0.2126 * px[b] + 0.7152 * px[b + 1] + 0.0722 * px[b + 2];
+  }
+  const lean = THREE.MathUtils.clamp((3 * (r - l)) / Math.max(r + l, 1e-3), -1, 1);
   return {
     average(out) { out.setRGB(...avg); return true; },
+    lean: () => lean,
     lightAt(p, out) {
       const z = Math.max(P.eye[2] - p.z, 1e-3);
       const u = (P.c[0] + (P.f * (p.x - P.eye[0])) / z) / P.size[0], v = (P.c[1] - (P.f * (p.y - P.eye[1])) / z) / P.size[1];
