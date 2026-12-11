@@ -78,16 +78,18 @@ export const PAGES = [
   { id: 'later', kind: 'later', title: '以后', photo: R + 'three.webp', note: '画的，现在的样子。', back: '' }
 ];
 
-// The things the cat brings back; each opens its own page.
+// The things the cat brings back; each opens its own page. `what`: the line
+// that says what it is and whose day it belongs to, shown when the cat finds
+// it and kept beside the photo it brings out (each from the page's own note).
 export const ITEMS = {
-  strap: { src: R + 'items/strap.webp', name: '箱带' },
-  quilt: { src: R + 'items/quilt.webp', name: '被角' },
-  yarn: { src: R + 'items/yarn.webp', name: '毛线' },
-  sequin: { src: R + 'items/sequin.webp', name: '亮片' },
-  tag: { src: R + 'items/tag.webp', name: '行李牌' },
-  booklet: { src: R + 'items/booklet.webp', name: '红本' },
-  bell: { src: R + 'items/bell.webp', name: '车铃' },
-  ticket: { src: R + 'items/ticket.webp', name: '车票' },
+  strap: { src: R + 'items/strap.webp', name: '箱带', what: '捆电脑箱子的带子。那天，两个人一起把它拉回了家。' },
+  quilt: { src: R + 'items/quilt.webp', name: '被角', what: '床上翘起的一角被子。谁先到家，谁就先躺下装睡。' },
+  yarn: { src: R + 'items/yarn.webp', name: '毛线', what: '她袖口上掉下来的一根毛线。冬天的晚上，它总靠在那只袖子里。' },
+  sequin: { src: R + 'items/sequin.webp', name: '亮片', what: '一颗蓝色的亮片。那个周五，她穿了一条好看的裙子。' },
+  tag: { src: R + 'items/tag.webp', name: '行李牌', what: '行李箱上的牌子。那一回，她生气拎着行李去了酒店。' },
+  booklet: { src: R + 'items/booklet.webp', name: '结婚证', what: '红本本。他们在上海虹口的甜爱路领的证。' },
+  bell: { src: R + 'items/bell.webp', name: '车铃', what: '自行车上的车铃。下班路上，她骑在前面，他在后面追。' },
+  ticket: { src: R + 'items/ticket.webp', name: '车票', what: '一张动车票。出站口，她一看见他就跑过来。' },
   suitcase: { src: R + 'items/suitcase.webp', name: '行李箱' },
   durian: { src: R + 'items/durian.webp', name: '榴莲' }
 };
@@ -404,20 +406,40 @@ const CAGE = {
   lifted: [0.9, 0.42, -0.85]
 };
 
-// The road at night (the ending): where the cat lies in the snow, the hand,
-// Lin and Wu, the torch (road scene units, measured like the old journey).
+// The road at night (the ending): where the cat lies in the snow, the palm
+// held out to it and where the arm waits before it comes down, Lin crouched
+// with it in her arms and Wu behind her with the torch (road scene units,
+// measured like the old journey). inArms: the cat on Lin's picture, in her
+// heights from her feet.
 const ENDING = {
   cat: [1.998, 3.495, -8.918],
-  hand: [2.45, 3.49, -8.95],
-  handFrom: [3.6, 3.62, -8.2],
-  lifted: [2.4, 3.95, -8.7],
-  lin: [2.15, 3.49, -8.95],
-  held: [2.08, 4.0, -8.9],
-  wu: [2.95, 3.47, -9.5],
-  torch: [3.8, 4.3, -9.6],
-  torchHeld: [2.75, 4.35, -9.3],
+  hand: [2.4, 3.5, -8.92],
+  handFrom: [2.85, 3.86, -8.9],
+  lin: [2.3, 3.49, -8.98],
+  inArms: [0.16, 0.42, 0.05],
+  // Wu first stops a little way off, out of the close view of the cat and the hand; then beside her.
+  wuFar: [4.6, 3.45, -9.9],
+  wu: [3.6, 3.47, -9.55],
+  // The torch in his hand, on his picture (in his heights from his feet).
+  torch: [-0.216, 0.49, 0.03],
   beam: [2.0, 3.6, -8.9]
 };
+// The road home from the two of them up to the house, for the torch's light
+// that comes down it and goes back up: a point `lift` over the road at `k`
+// (0 beside the cat, 1 at the door).
+const HOME_ROAD = [[2.9, 3.47, -9.4], ...BLIZZARD.path.slice(3), ...FAR.slice(1)];
+function roadHome(k, lift = 1.3) {
+  const P = HOME_ROAD, seg = P.slice(1).map((p, i) => Math.hypot(p[0] - P[i][0], p[1] - P[i][1], p[2] - P[i][2]));
+  let left = Math.min(1, Math.max(0, k)) * seg.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < seg.length; i++) {
+    if (left <= seg[i] || i === seg.length - 1) {
+      const t = seg[i] ? Math.min(1, left / seg[i]) : 0;
+      return [P[i][0] + (P[i + 1][0] - P[i][0]) * t, P[i][1] + (P[i + 1][1] - P[i][1]) * t + lift, P[i][2] + (P[i + 1][2] - P[i][2]) * t];
+    }
+    left -= seg[i];
+  }
+  return P[0];
+}
 
 // The house (their home in Shanghai, story.js SCENES.house): where the things
 // of chapters 3 and 4 lie, measured on its painting (verify/probeshots).
@@ -496,7 +518,7 @@ export const ACTS = [
     catZoom: 1.6,
     zoomMin: 0.45,
     grade: 'morning',
-    music: 'bach',
+    music: 'days',
     stage: 'kitten',
     spawn: { at: CAGE.inHouse, heading: Math.PI / 2 },
     fills: ['meet'],
@@ -633,7 +655,7 @@ export const ACTS = [
     scene: 'room',
     shot: 'painting',
     grade: 'winter',
-    music: 'bach',
+    music: 'days',
     stage: 'kitten',
     spawn: { at: [0.75, 0.063, -2.05], heading: 1.4 },
     fills: ['winter', 'computer', 'pretend'],
@@ -668,21 +690,22 @@ export const ACTS = [
   },
 
   // ------------------------------------------------------------ 第三章
-  // His home in Shanghai, in the evening. The lights come on one by one, her
-  // suitcase comes in at the door; five things lie about, each a page.
+  // Their home in Shanghai, in the evening, in the days the two of them lived
+  // there together. The lights come on one by one, they come in; five things
+  // lie about, each a page.
   {
     id: 'visit',
     atlas: ['rest', 'extra'],
     chapter: '第三章',
-    title: '她来的日子',
-    line: '他在上海，她在北京。每次她要来，家里就一点一点亮起来。',
+    title: '在一起的日子',
+    line: '往日，他们一直住在一起。天一黑，家里的灯就一盏一盏亮起来。',
     scene: 'house',
     shot: 'living',
     grade: 'night',
-    music: 'bach',
+    music: 'days',
     stage: 'adult',
     spawn: { at: HD(2.6, 0.2), heading: 0.4 },
-    figures: [...HOUSE_PROPS, { id: 'suitcase', src: 'album/items/suitcase.webp', at: DOOR_AT, height: 0.62, shadow: 0.5, hidden: true }],
+    figures: [...HOUSE_PROPS, { id: 'suitcase', src: 'album/items/suitcase.webp', at: SUITCASE_AT, height: 0.62, shadow: 0.5, block: { r: 0.16, h: 0.65 } }],
     fills: ['friday', 'hotel', 'tianai', 'commute', 'station'],
     async script(d) {
       d.busy(true);
@@ -694,22 +717,20 @@ export const ACTS = [
       }
       d.grade('evening', 2.4);
       await d.wait(1.2);
-      // Her suitcase rolls in from the door.
+      // The lock turns: the two of them are home (they lived here together;
+      // her suitcase by the door is from the trips the album remembers).
       d.sound('lock', 0.5);
       await d.wait(0.6);
-      d.show('suitcase', 0.4);
-      await d.travel('suitcase', [SUITCASE_AT], 0.5);
-      d.figure('suitcase').block = { r: 0.16, h: 0.65 };
       for (const f of SEATED) await d.add(f.id, { ...f, hidden: true });
       d.show('lin', 1.2);
       d.show('wu', 1.2);
-      d.say('她来了。', 2.4);
+      d.say('他们回来了。', 2.4);
       await d.wait(2.2);
       // Five things, in the film's order; any order is fine.
       const things = [
-        ['sequin', { item: 'sequin', at: HD(9.62, -1.02, 0.09), height: 0.06, stand: HD(9.36, -0.96, 0.09) }, 'friday', '床边有一片亮晶晶的东西'],
-        ['tag', { item: 'tag', at: HD(2.85, 1.05), height: 0.08, stand: HD(2.72, 0.86) }, 'hotel', '行李箱旁边掉了一张牌子'],
-        ['booklet', { item: 'booklet', at: HD(3.72, -0.6, 0.44), height: 0.08, stand: HD(3.55, -0.42, 0.44) }, 'tianai', '茶几上放着一个红本'],
+        ['sequin', { item: 'sequin', at: HD(9.62, -1.02, 0.09), height: 0.06, stand: HD(9.36, -0.96, 0.09) }, 'friday', '床边有一颗亮片'],
+        ['tag', { item: 'tag', at: HD(2.85, 1.05), height: 0.08, stand: HD(2.72, 0.86) }, 'hotel', '行李箱旁边掉了一张行李牌'],
+        ['booklet', { item: 'booklet', at: HD(3.72, -0.6, 0.44), height: 0.08, stand: HD(3.55, -0.42, 0.44) }, 'tianai', '茶几上放着一本结婚证'],
         ['bell', { item: 'bell', at: HD(3.86, -1.33, 0.47), height: 0.07, stand: HD(3.68, -1.55, 0.46) }, 'commute', '沙发上放着一个车铃'],
         ['ticket', { item: 'ticket', at: HD(3.95, 1.38), height: 0.06, stand: HD(3.8, 1.2) }, 'station', '门口落了一张车票']
       ];
@@ -735,13 +756,14 @@ export const ACTS = [
           } });
         }
       }
-      d.say('她来的日子，总是过得很快。', 3.4);
+      d.say('在一起的日子，总是过得很快。', 3.4);
       await d.wait(3.8);
     }
   },
 
   // ------------------------------------------------------------ 第四章
-  // Two cities. Then his home at night, the cat alone: her half of the bed,
+  // They had always lived together; then Lin took a job in Beijing. Two
+  // cities. Then the home at night, the cat alone: her half of the bed,
   // two taps at the door that nobody answers, the phone, the window.
   {
     id: 'apart',
@@ -752,13 +774,13 @@ export const ACTS = [
     scene: 'house',
     shot: 'living',
     grade: 'night',
-    music: 'swan',
+    music: 'apart',
     stage: 'adult',
     spawn: { at: HD(3.3, 0.3), heading: 0.4 },
     figures: HOUSE_PROPS,
     async before(d) {
-      d.music('swan');
-      await d.film('platform', { line: '两地分开。她回北京去了。', meow: false });
+      d.music('apart');
+      await d.film('platform', { line: '后来，林林去北京工作了。', meow: false });
       await d.film('beijing', { line: '北京。', meow: false });
       await d.film('alone', { line: '上海。', meow: false });
     },
@@ -815,7 +837,7 @@ export const ACTS = [
     scene: 'pages',
     shot: 'run',
     grade: 'day',
-    music: 'swan',
+    music: 'apart',
     stage: 'adult',
     // The long run through the pages: a little quicker than the house's.
     pace: 1.15,
@@ -860,13 +882,19 @@ export const ACTS = [
   },
 
   // ------------------------------------------------------------ 两下
-  // The true ending: two taps, answered for the first time. On the road at
-  // night in the snow; a light finds the cat, a hand waits palm up; it taps
-  // twice and the fingers tap back; the view pulls back to Lin holding it
-  // and Wu with the torch; the album opens on its taped photo and its 以后.
+  // The true ending, the player's to do step by step. The cat lies in the
+  // snow, small in the whole valley. Its bell is the voice it has left: two
+  // rings into the wind, and again, until a light far up the road blinks
+  // twice and comes down to it. A hand comes into the torch's light, palm up;
+  // it gets to its feet, sits, and taps twice, and for the first time the
+  // two taps are answered (the tune comes in on the answer). Back from the
+  // palm to the two of them: Lin crouched with it in her arms, Wu with the
+  // torch. She asks; its bell answers, twice. The album gives up its taped
+  // photo and 以后 its picture; then the player holds the screen and their
+  // light goes up the road home, and the window lights.
   {
     id: 'twotaps',
-    atlas: ['snow'],
+    atlas: ['snow', 'close'],
     chapter: '',
     title: '两下',
     line: '',
@@ -875,7 +903,6 @@ export const ACTS = [
     grade: 'blizzard',
     music: null,
     stage: 'adult',
-    last: true,
     spawn: { at: ENDING.cat, heading: -Math.PI / 2 },
     zoomMin: 0.16,
     catZoom: 1.5,
@@ -901,122 +928,260 @@ export const ACTS = [
       // Their window: the house at the end of the road, lit at the very end.
       { id: 'house', at: [24.0, 11.3, -39.7], color: 'rgba(255,214,150,0.95)', size: 0.1, strength: 0.9, flicker: 0.1, on: false },
       { id: 'halo', at: [24.0, 11.3, -39.7], color: 'rgba(255,186,120,0.6)', size: 0.3, strength: 0.45, flicker: 0.04, on: false },
-      { id: 'torch', at: ENDING.torch, color: 'rgba(255,226,170,0.95)', size: 0.16, on: false, strength: 0.9, rate: 0.6, lamp: 1.6 },
-      { id: 'beam', at: ENDING.beam, color: 'rgba(255,214,160,0.55)', size: 0.5, on: false, strength: 0.5, rate: 0.5 }
+      // The torch: as wide as it is in the scene (world), so far up the road it is a point of light.
+      { id: 'torch', at: roadHome(1), color: 'rgba(255,226,170,0.95)', world: 0.42, on: false, strength: 0.95, rate: 0.6, lamp: 1.6, flicker: 0.06 },
+      { id: 'beam', at: ENDING.beam, color: 'rgba(255,214,160,0.55)', world: 1.5, on: false, strength: 0.5, rate: 0.5 }
     ],
     async script(d) {
       d.busy(true);
       d.pose('scrub', { act: 'collapse', from: 124, to: 124 });
-      d.wind(0.7);
-      await d.wait(3.6);
-      // A light finds it.
-      d.glow('beam', true);
-      d.glow('torch', true);
-      await d.wait(1.8);
-      // A hand comes in from the right, palm up, and waits.
-      await d.hand.come(ENDING.hand, ENDING.handFrom, 0.55);
+      d.wind(0.75);
+      // The two of them, kept out of sight until the view comes back from the palm.
+      // In the torch's light they keep their own colours, whatever the night does to the valley.
+      await d.add('lin', { src: 'sprites/lin-hold.webp', frames: { cols: 3, rows: 1, n: 3, fps: 2 }, at: ENDING.lin, height: 1.4, shadow: 0.8, hidden: true, idle: 0, flip: true, soft: true, tint: [1, 0.93, 0.83] });
+      await d.add('wu', { src: 'sprites/wu-light.webp', at: ENDING.wuFar, height: 2.35, shadow: 0.7, hidden: true, soft: true, tint: [0.82, 0.78, 0.76] });
+      const torch = () => d.onFigure('wu', ENDING.torch);
+      d.figure('lin').hold = 0;
       await d.wait(2.2);
-      d.wind(0.45);
+      // The whole valley, and the cat small in it.
+      d.holdCamera(true);
+      await d.wait(3.6);
+      d.say('雪把来时的路盖住了。', 3.4);
+      await d.wait(4);
+      // Its bell: two rings, the old signal, into the wind.
+      const here = () => d.V(d.cat.pos.x, d.cat.pos.y + 0.2, d.cat.pos.z);
+      const tCat = d.target(here, { ring: 30 });
+      const ring = async () => {
+        d.collar(1);
+        d.shiver(0.5);
+        d.ripple(here().toArray());
+        await d.wait(0.4);
+      };
+      d.hint('点一下它，摇响铃铛。摇两下');
+      await d.touchTwice(tCat, ring);
+      d.hint('');
+      await d.wait(1.8);
+      d.say('风把铃声吹散了。', 3);
+      await d.wait(3.4);
+      d.hint('再摇两下');
+      await d.touchTwice(tCat, ring);
+      d.hint('');
+      await d.wait(1.2);
+      // Far up the road a light answers: it blinks twice.
+      d.glowRate('torch', 9);
+      for (let n = 0; n < 2; n++) {
+        d.glow('torch', true);
+        d.answer(n + 1, 0.25);
+        await d.wait(0.34);
+        d.glow('torch', false);
+        await d.wait(0.3);
+      }
+      d.glowRate('torch', 1.2);
+      d.glow('torch', true);
+      await d.wait(0.6);
+      d.say('山路上，有一点光闪了两下。', 3.6);
+      await d.wait(3.8);
+      d.hint('它在找你。再摇两下，告诉它你在这儿');
+      await d.touchTwice(tCat, ring);
+      d.untarget(tCat);
+      d.hint('');
+      // The light comes down the road to it.
+      d.wind(0.55);
+      await d.glide(8.5, (k) => d.glowAt('torch', roadHome(1 - k)));
+      // Whoever carries it steps out of the dark: Wu, bent over it with the torch. In closer.
+      d.holdCamera(false);
+      d.frame(1.15);
+      const seeWu = d.watch(() => d.V(...d.onFigure('wu', [0, 0.92, 0])));
+      d.show('wu', 1.6);
+      await d.glide(1.8, (k) => d.glowAt('torch', roadHome(0).map((v, i) => v + (torch()[i] - v) * k)));
+      d.glow('beam', true);
+      d.wind(0.4);
+      await d.wait(1.6);
+      // It opens its eyes, lifts its head, and gets to its feet.
+      d.pose('scrub', { act: 'collapse', from: 124, to: 62, rate: 0.6 });
+      await d.wait(4.8);
+      d.pose('scrub', { act: 'collapse', from: 62, to: 24, rate: 0.7 });
+      await d.wait(2.6);
+      d.snow(0.25, 1.5);
+      // It sits down, facing where they came from (the filmed sit).
+      d.face(ENDING.hand);
+      d.pose('scrub', { act: 'sitc', from: 0, to: 50 });
+      await d.wait(2.5);
+      // Right in on it: a hand comes down into the light, palm up, and waits.
+      seeWu();
+      d.pose('scrub', { act: 'tapc', from: 0, to: 22 });
+      d.frame(3.1);
+      await d.wait(2.6);
+      await d.hand.come(ENDING.hand, ENDING.handFrom, 0.3, { seconds: 2.6, dark: true, tilt: 0.3 });
+      await d.wait(0.8);
+      d.say('这只袖子，它认得。', 3.4);
+      await d.wait(3.2);
       const palm = () => d.hand.palm();
-      const tHand = d.target(palm, { ring: 36 });
+      const tHand = d.target(palm, { ring: 34 });
       d.hint('碰两下');
       await d.touchTwice(tHand, async (n) => {
+        // The filmed tap: the paw comes down on the palm at frame 43.
+        d.pose('scrub', { act: 'tapc', from: 29, to: 49 });
+        await d.wait(0.54);
         d.call(n);
         d.ripple(palm().toArray());
-        await d.wait(0.45);
+        await d.wait(0.4);
       });
       d.untarget(tHand);
       d.hint('');
-      await d.wait(0.8);
-      // The fingers tap back, twice: the first time it is answered.
+      await d.wait(1);
+      // The fingers tap back, twice: the first time it is answered. The tune comes in on it.
       for (const n of [1, 2]) {
         d.hand.answer(n);
         d.answer(n);
         d.ripple(palm().toArray());
         await d.wait(0.42);
         d.hand.answer(0);
-        await d.wait(0.2);
+        await d.wait(0.24);
       }
-      await d.wait(1.2);
-      // The hand scoops it up and lifts it.
-      d.pose(null);
-      d.carry('hand', [0.08, 0.55, 0.04]);
-      await d.hand.lift(ENDING.lifted, 1.6);
-      await d.wait(1);
+      d.music('hope', 1);
       d.wind(0.3);
-      // The view pulls back: Lin crouching with it in her arms, Wu holding the torch.
-      await d.add('lin', { src: 'sprites/lin-hold.webp', frames: { cols: 3, rows: 1, n: 3, fps: 2 }, at: ENDING.lin, height: 1.0, shadow: 0.6, hidden: true, idle: 0 });
-      await d.add('wu', { src: 'sprites/wu-light.webp', at: ENDING.wu, height: 1.7, shadow: 0.5, hidden: true, flip: true });
-      d.figure('lin').hold = 0;
+      await d.wait(1.4);
+      // It looks up along the arm (the drawn look-up, every third drawing: eight a second).
+      d.pose('scrub', { act: 'lookc', from: 0, to: 33, rate: 1 / 3 });
+      d.say('两下。有人回答了。', 3.2);
+      await d.wait(2.8);
+      // Back from the palm to the two of them in the snow, as the tune rises.
+      // (Out of the close view, Wu has come up beside her.)
+      d.figure('wu').pos.set(...ENDING.wu);
+      d.glowAt('torch', torch());
+      d.frame(1.05);
+      const seeThem = d.watch(() => d.V(...d.onFigure('wu', [0, 0.95, 0])));
       d.hand.leave();
+      await d.wait(0.5);
       d.catHidden(true);
-      d.show('lin', 0.8);
-      d.show('wu', 1.2);
-      d.glowAt('torch', ENDING.torchHeld);
-      // Back from the cat in the palm to the two of them in the snow.
-      d.frame(0.9);
-      await d.wait(3.6);
-      d.wind(0);
-      // The album: the tape comes off the first photo, and 以后 gets its picture.
+      d.show('lin', 0.9);
+      d.show('wu', 1.3);
+      d.snow(0, 0.1);
+      await d.wait(5);
+      d.wind(0.15);
+      // She asks; the player has its bell answer her, twice.
+      d.speak('明天也一起回家吗？', 'lin', 120, '林林');
+      await d.wait(1.8);
+      const inArms = () => d.V(...d.onFigure('lin', ENDING.inArms));
+      const tAnswer = d.target(inArms, { ring: 32 });
+      d.hint('摇两下铃铛，回答她');
+      await d.touchTwice(tAnswer, async (n) => {
+        d.collar(1);
+        d.figure('lin').hold = n;
+        d.ripple(inArms().toArray());
+        await d.wait(0.5);
+      });
+      d.untarget(tAnswer);
+      d.hint('');
+      await d.wait(1.6);
+      d.hush();
+      d.say('铃响了两声。', 3);
+      await d.wait(3.4);
+      // The album: the tape has come loose from the first photo, and 以后 gets its picture.
       await d.unseal();
       await d.later();
       d.closeAlbum();
-      // Asked whether it comes home again tomorrow, it answers with its bell.
-      d.say('明天也一起回家吗？', 4.2);
-      await d.wait(1.2);
-      const tCat = d.target(ENDING.held, { ring: 34 });
-      d.hint('点一下它，回答她');
-      await d.tapOn(tCat);
-      d.untarget(tCat);
+      await d.wait(1);
+      // Home: the whole valley again; held down, their light goes up the road.
+      seeThem();
+      d.holdCamera(true);
+      d.hide('lin', 1.8);
+      d.hide('wu', 1.8);
+      d.glow('beam', false);
+      d.wind(0.1);
+      await d.wait(2.6);
+      d.hint('按住屏幕，一起回家');
+      let step = 0;
+      await d.holdFor(14, (k, down, dt) => {
+        d.glowAt('torch', roadHome(k));
+        // The pool of light on the snow goes with them (it lies where the cat is).
+        d.place(roadHome(k, 0));
+        if (k > 0.03) d.hint('');
+        step -= down ? dt : 0;
+        if (down && step <= 0) { step = 0.46; d.step('snow'); }
+      });
       d.hint('');
-      d.figure('lin').hold = 1;
-      d.collar(2);
-      await d.wait(2.2);
-      await d.card({}, { seconds: 2.6 });
-      // Far off on the hill, their window lights up.
+      await d.wait(0.5);
+      d.glow('torch', false);
+      d.sound('lock', 0.45);
+      await d.wait(0.9);
+      // Their window lights up.
       d.glow('house', true);
       d.glow('halo', true);
-      await d.uncard();
-      await d.wait(3.6);
-      await d.card({ title: '要幸福地生活在一起。' }, { seconds: 4.2 });
+      await d.wait(4.6);
+      await d.card({ title: '要幸福地生活在一起。' }, { seconds: 4.8 });
     }
   },
 
   // ------------------------------------------------------------ 以后 · 家
-  // After the story: their home as it is now. Free to wander from the living
-  // room into the bedroom; Wu on the sofa, Lin on the rug; the bowl, the
-  // water and the tray to use as often as it likes. Opens from the title.
+  // After the story, straight on from it (and from the title): their home as
+  // it is now, and a day of its own in it. A slip of paper lists the day's
+  // five small things, to do in any order and as often as it likes; each
+  // gets its paw print. When all five have one, the day goes to dusk and the
+  // cat settles on the sofa beside them: good night.
   {
     id: 'house',
     atlas: ['rest'],
     chapter: '以后',
     title: '家',
-    line: '现在的样子。到处走走看看。',
+    line: '现在的样子。陪他们过完这一天。',
     scene: 'house',
     shot: 'living',
     grade: 'day',
-    music: 'bach',
+    music: 'home',
     stage: 'adult',
+    last: true,
     spawn: { at: HD(3.7, -0.1), heading: 0.4 },
     figures: [...SEATED, ...HOUSE_PROPS],
-    enter(d) { d.hint('点猫碗、水碗、猫砂盆、沙发，或者走进卧室'); },
-    beats: [],
-    extras: [
-      { id: 'h-bowl', again: true, hint: '猫碗里有猫粮', verb: '吃饭', at: ahead(BOWL_AT, -0.2), radius: 0.35, run: useProp('bowl', BOWL_AT, 'eat', 5.2) },
-      { id: 'h-water', again: true, hint: '水碗里有水', verb: '喝水', at: ahead(WATER_AT, -0.2), radius: 0.35, run: useProp('water', WATER_AT, 'drink', 5.2) },
-      { id: 'h-tray', again: true, hint: '猫砂盆', verb: '刨猫砂', at: ahead(TRAY_AT, -0.2), radius: 0.35, run: useProp('tray', TRAY_AT, 'dig', 7.1) },
-      {
-        id: 'h-sofa', again: true, hint: '他坐在沙发上', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25,
-        async run(d) {
-          d.pose('knead');
-          await d.wait(3.5);
-          d.pose('rest');
-          d.purr(true);
-          await d.wait(5);
-        }
-      },
-      { id: 'h-bed', again: true, hint: '卧室的床', verb: '跳上床', at: HD(9.75, -0.15, 0.62), radius: 0.4, dy: 0.3, run: rest(6) }
-    ]
+    async script(d) {
+      const things = [
+        { id: 'h-bowl', text: '吃饭', hint: '', verb: '吃饭', at: ahead(BOWL_AT, -0.2), radius: 0.35, run: useProp('bowl', BOWL_AT, 'eat', 5.2) },
+        { id: 'h-water', text: '喝水', hint: '', verb: '喝水', at: ahead(WATER_AT, -0.2), radius: 0.35, run: useProp('water', WATER_AT, 'drink', 5.2) },
+        { id: 'h-tray', text: '刨猫砂', hint: '', verb: '刨猫砂', at: ahead(TRAY_AT, -0.2), radius: 0.35, run: useProp('tray', TRAY_AT, 'dig', 7.1) },
+        {
+          id: 'h-sofa', text: '上沙发，挨着他踩一踩', hint: '', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25,
+          async run(dd) {
+            dd.pose('knead');
+            await dd.wait(3.5);
+            dd.pose('rest');
+            dd.purr(true);
+            await dd.wait(4);
+            dd.purr(false);
+          }
+        },
+        { id: 'h-bed', text: '去卧室的床上躺一会儿', hint: '', verb: '跳上床', at: HD(9.75, -0.15, 0.62), radius: 0.4, dy: 0.3, run: async (dd) => { await rest(5)(dd); dd.purr(false); } }
+      ];
+      d.today(things.map((t) => [t.id, t.text]));
+      const left = new Set(things.map((t) => t.id));
+      let hint = '右上角是它今天想做的事。先做哪件都行，点一下就过去';
+      while (left.size) {
+        // What is not done yet leads the way; what is done can be done again whenever it likes.
+        const open = things.filter((t) => left.has(t.id)).map((t) => ({ ...t, hint }));
+        const id = await d.anyBeat(open);
+        left.delete(id);
+        d.today(things.map((t) => [t.id, t.text]), things.filter((t) => !left.has(t.id)).map((t) => t.id));
+        d.pose(null);
+        d.extra({ ...things.find((t) => t.id === id), again: true });
+        hint = `今天还有 ${left.size} 件事`;
+      }
+      // The day is done: dusk, and back to the two of them.
+      d.busy(true);
+      await d.wait(1.2);
+      d.grade('evening', 3);
+      d.say('天慢慢黑了。', 3.2);
+      await d.wait(3.6);
+      await d.beat({ id: 'h-sofa', hint: '回沙发，到他们身边去', verb: '跳上沙发', at: HD(3.7, -1.62, 0.46), radius: 0.3, dy: 0.25 });
+      d.busy(true);
+      d.today(null);
+      d.pose('knead');
+      await d.wait(3);
+      d.pose('rest');
+      d.purr(true);
+      await d.wait(5);
+      await d.card({ title: '晚安。', line: '明天也一起回家。' }, { seconds: 5.5 });
+      d.purr(false);
+    }
   }
 ];
 
@@ -1050,7 +1215,14 @@ export const TAPS = {
 // What the paws walk on, for the sound of each step: boxes in the scene
 // (first match wins), else the scene's ground. Measured like the beats.
 export const SURFACES = {
-  house: { ground: 'wood' },
+  house: {
+    ground: 'wood',
+    regions: [
+      { kind: 'soft', hd: { d: [9.0, 11.8], r: [-1.6, 0.9], y: [0.5, 1.0] } }, // the bed
+      { kind: 'soft', hd: { d: [2.6, 5.2], r: [-2.5, -1.3], y: [0.35, 0.9] } }, // the sofa
+      { kind: 'rug', hd: { d: [3.9, 5.4], r: [-0.6, 0.75], y: [-0.1, 0.2] } } // the round rug
+    ]
+  },
   pages: { ground: 'cloth', regions: [{ kind: 'snow', min: [21, -1, -2], max: [40, 1, 2] }] },
   cage: { ground: 'rug' },
   cattery: {

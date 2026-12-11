@@ -93,8 +93,10 @@ const KEY = { base: 0.16, lean: 0.18 }, BOUNCE = 0.1, SCENE = 0.5;
 // fills the transparent ones. Done once per picture.
 const cleaned = new Map();
 function clean(src, rig = {}) {
-  if (!cleaned.has(src)) cleaned.set(src, loadImage(src).then((img) => bleed(img, rig)));
-  return cleaned.get(src);
+  // One picture can be cleaned two ways (the arm by day and by night).
+  const key = rig.fade ? `${src}#${rig.fade}` : src;
+  if (!cleaned.has(key)) cleaned.set(key, loadImage(src).then((img) => bleed(img, rig)));
+  return cleaned.get(key);
 }
 function bleed(img, { feather, fade }) {
   const solid = feather ? 1 : 242;
@@ -339,10 +341,15 @@ export class Figures {
   //         pictures with a rig, 0 for the rest), a number for all three or
   //         { breathe, shift, tilt },
   //         frames: { cols, rows, n, fps }: the picture is a grid of drawings
-  //         (rows from the top), played in a loop; the anchor is a cell's }
+  //         (rows from the top), played in a loop; the anchor is a cell's,
+  //         rig: how this picture lives (as RIGS, for one not listed there),
+  //         tilt: turned in its own plane about its foot (radians, anticlockwise),
+  //         soft: always drawn over the painting, nothing of it in front,
+  //         tint: [r, g, b] the light on it, in place of the scene's (a figure in a torch's beam at night),
+  //         shadowK: how dark its round shadow is against the usual (1) }
   async add(id, spec) {
     this.remove(id);
-    const rig = (!spec.paint && RIGS[spec.src.split('/').pop()]) || {};
+    const rig = (!spec.paint && (spec.rig ?? RIGS[spec.src.split('/').pop()])) || {};
     let tex, aspect, picture = null;
     if (spec.paint) {
       const [w, h] = spec.canvas || [512, 512];
@@ -438,7 +445,7 @@ export class Figures {
     const seed = [...id].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) % 9973, 7) / 9973;
     const f = {
       // picture: the loaded image itself (the texture holds its cleaned pixels).
-      id, spec, holder, mesh, depth, mat, depthMat, U, tex, picture, shadow, shade, dark, aspect,
+      id, spec, holder, mesh, depth, mat, depthMat, U, tex, picture, shadow, shade, dark: dark * (spec.shadowK ?? 1), aspect,
       start: Math.floor(seed * 1000),
       pos: V(...(spec.at || [0, 0, 0])),
       height: spec.height,
@@ -514,7 +521,10 @@ export class Figures {
     const f = this.all.get(id);
     const yaw = Math.atan2(camera.position.x - f.pos.x, camera.position.z - f.pos.z);
     const right = V(Math.cos(yaw), 0, -Math.sin(yaw)), out = V(Math.sin(yaw), 0, Math.cos(yaw));
-    return f.pos.clone().addScaledVector(right, offset[0] * f.height * f.flip).add(V(0, offset[1] * f.height, 0)).addScaledVector(out, offset[2] * f.height);
+    // A tilted picture (spec.tilt) carries its points round its foot with it.
+    const t = (f.spec.tilt ?? 0) * f.flip, c = Math.cos(t), n = Math.sin(t);
+    const x = offset[0] * f.flip, y = offset[1];
+    return f.pos.clone().addScaledVector(right, (x * c - y * n) * f.height).add(V(0, (x * n + y * c) * f.height, 0)).addScaledVector(out, offset[2] * f.height);
   }
 
   // The world placement of a card a little larger than the standee's picture,
@@ -541,6 +551,8 @@ export class Figures {
     f.U.opacity.value = f.opacity;
     f.U.tint.value.copy(this.tint);
     if (f.lit) f.U.tint.value.multiply(f.lit.scene);
+    // Lit by a light of its own (a torch at night), whatever the scene's tint: spec.tint, its colour.
+    if (f.spec.tint) f.U.tint.value.fromArray(f.spec.tint);
     f.U.flip.value = f.flip;
     if (f.shadow) {
       f.shadow.position.set(f.pos.x, f.pos.y + 0.01, f.pos.z);
@@ -679,6 +691,7 @@ export class Figures {
       }
       // Stand upright, face the camera.
       f.mesh.rotation.y = Math.atan2(camPos.x - f.pos.x, camPos.z - f.pos.z);
+      f.mesh.rotation.z = f.spec.tilt ?? 0;
       f.mesh.scale.set(f.height * f.flip, f.height, f.height);
       if (f.shade) this.shadeOf(f, dt, camPos);
       if (f.spec.paint) {

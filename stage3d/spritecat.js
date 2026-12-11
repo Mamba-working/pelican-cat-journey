@@ -31,27 +31,44 @@ const SETS = {
   }
 };
 // The high-frame drawings of the grown cat (tools/anim_pipeline.py +
-// tools/pack_atlas.py, sprites/atlas/), by view. Stretching and sitting down
-// are MAGI-2 videos of the same drawings (tools/video_to_anim.py). A pose found here is drawn
+// tools/pack_atlas.py, sprites/atlas/), by view. A pose found here is drawn
 // from the atlas; anything else still from the strips above.
-// The walk and the trot were filmed with the camera still and the cat really
-// crossing the picture (walkx, trotx), so their strides are the ones the
-// paws make on the floor; a run filmed bounding (both hind legs pushing off
-// together) read as a rabbit's hop and is not used.
+// Three views are drawn: from the side, and three-quarter from the front and
+// from the back ("front" and "back" below). The side gaits were filmed with
+// the camera still and the cat really crossing the picture (walkx, trotx), so
+// their strides are the ones the paws make on the floor; the full run (runv)
+// is a gallop, for the long run of chapter 5. The three-quarter walks are the
+// drawn ones (twelve drawings and their in-betweens): filmed from the front
+// the cat's face came out a stranger's, long in the muzzle and small in the
+// eye, so nothing that shows its face is taken from film without the
+// reference sheet's front view beside it.
 const ATLAS = {
-  side: { walk: 'walkx', run: 'trotx', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv' },
-  front: { walk: 'walkfrontv', run: 'walkfrontv' },
-  back: { walk: 'walkbackv', run: 'walkbackv' }
+  side: { walk: 'walkx', run: 'trotx', gallop: 'runv', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv', tapc: 'tapc', lookc: 'lookupc', sitc: 'sitc' },
+  front: { walk: 'walkfront12', run: 'walkfront12', idle: 'walkfront12' },
+  back: { walk: 'walkback12', run: 'walkback12', idle: 'walkback12' }
 };
+// Standing still three-quarter on, the grown cat holds the walk's own standing
+// drawing (this frame) and only breathes: the old drawn idles from those
+// angles are another cat's proportions (a head half as big again).
+const HOLD = { walkfront12: 0, walkback12: 0 };
+// Drawings whose cat came out a different size from the rest of its set, and
+// what brings them level (measured at the back line and the ears against the
+// kitten's drawn strips, which the sister's match; tools/pack_atlas.py's bell
+// rule cannot tell, the filmed kitten's bell being drawn bigger).
+const SIZE = { kwalkx: 0.88, kcrawlx: 0.88, kcrawlv: 0.88, ktap2v: 0.88, khopv: 0.88, kwalkfq: 0.88, kwalkbq: 0.79 };
 // Which way an atlas drawing faces across the picture (1: right), when not right.
-const FACE = { walkfront12: -1 };
-// The kitten's own filmed actions (chapter 1), drawn as big as the grown cat's
-// in the atlas and made small by the body's size, as its strips are.
-// The kitten's own filmed gaits: a small upright walk (kwalkx), a quick low
-// scurry when it runs (kcrawlx: frightened, it runs crouched), and a slow
-// creep when the script asks for one (kcrawlv). The drawn kitten run was a
-// rabbit's hop.
-const ATLAS_KITTEN = { side: { crawl: 'kcrawlv', walk: 'kwalkx', run: 'kcrawlx', tap: 'ktap2v' } };
+const FACE = { walkfront12: -1, kwalkfq: -1 };
+// The kitten's own gaits (chapters 1 and 2), drawn as big as the grown cat's
+// in the atlas and made small by the body's size, as its strips are: filmed
+// from the side, a small upright walk (kwalkx), a quick low scurry when it
+// runs (kcrawlx: frightened, it runs crouched) and a slow creep when the
+// script asks for one (kcrawlv); three-quarter from the front and the back,
+// the drawn walks with in-betweens (kwalkfq, kwalkbq: tools/strip_inbetween.py).
+const ATLAS_KITTEN = {
+  side: { crawl: 'kcrawlv', walk: 'kwalkx', run: 'kcrawlx', tap: 'ktap2v' },
+  front: { walk: 'kwalkfq', run: 'kwalkfq' },
+  back: { walk: 'kwalkbq', run: 'kwalkbq' }
+};
 // Played once before a pose's loop when the cat was on its feet: sitting
 // down before sitting, or before washing (it washes sitting).
 const INTRO = { sit: 'sitdownv', lick: 'sitdownv' };
@@ -60,7 +77,9 @@ const STANDING = new Set(['idle', 'walk', 'run']);
 // The video gaits were measured: the walk by how fast a planted paw slides
 // back under the body (tools/video_to_anim.py --track --cycle; the clip's
 // stride), the run from its cycle at the game's running speed.
-const STRIDE = { walkv2: 0.37, runv: 1.84, walk12: 1.15, run12: 1.7, walkfront12: 0.45, walkback12: 0.45, walkfrontv: 0.84, walkbackv: 0.6, runfrontv: 1.45, shiverv: 0.8, kcrawlv: 0.4 };
+// A three-quarter walk steps at the side walk's own rate (the same cat at
+// the same pace), so it takes the side walk's measured stride.
+const STRIDE = { runv: 1.84, walk12: 1.15, run12: 1.7, walkfront12: 0.673, walkback12: 0.673, kwalkfq: 0.664, kwalkbq: 0.664, shiverv: 0.8, kcrawlv: 0.4 };
 // A jump's three parts in its strip's frames (first and last of each).
 const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gather: [0, 1], air: [2, 3], land: [4, 5] }, jumpup12: { gather: [4, 8], air: [9, 19], land: [20, 22] } };
 // The standing cat is this tall in the model's own units (catlook.js HEIGHT),
@@ -69,28 +88,30 @@ const JUMP = { jump: { gather: [1, 2], air: [3, 5], land: [6, 7] }, kjump: { gat
 const STAND = 0.7, MARGIN = 4;
 // The card reaches this far below the paws (model units), for a squash.
 const BELOW = 0.04;
-const GAITS = new Set(['walk', 'run', 'crawl', 'shiver']);
+const GAITS = new Set(['walk', 'run', 'gallop', 'crawl', 'shiver']);
+// Poses that lie or sit: their whole underside gives into something soft.
+const LYING = new Set(['curl', 'sit', 'collapse', 'knead', 'lick', 'stretch']);
+// Gaits drawn from every view; the others (and every pose) only from the side.
+const ROUND = new Set(['walk', 'run', 'idle']);
 // The pace (speed over the cat's size) where the run takes over from the
 // walk: between the walking and running speeds of each age (story.js STAGES),
 // a grown cat's 0.42 and 1.0, a kitten's 0.51 and 0.79.
 const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 0.65 };
-// Toward or away from the camera the walks also serve the run (there is no
-// trot drawn from the front or the back). At the run's speed their own stride
-// would play them 2.4 times as fast as filmed, a scurry of short steps; with
-// this one they play about 1.5 times as fast, a brisk walk.
-const RUN_STRIDE = { walkfront12: 1.4, walkback12: 1.4, walkfrontv: 1.3, walkbackv: 0.9 };
+// Three-quarter from the front or the back there is no trot drawn: the walk
+// serves the run, a little brisker (a longer stride than its own would have
+// it scurry at the run's speed).
+const RUN_STRIDE = { walkfront12: 1.15, walkback12: 1.15, kwalkfq: 1.0, kwalkbq: 1.0 };
 // Which drawing a heading takes, and how far its card turns with the body.
-// The front and back walks show a cat coming or going straight, so they are
-// kept for headings near the line of sight (|away| over `enter`, held until
-// under `leave`); everywhere else the side drawing walks, its card turned
-// toward the way the body goes, so its paws step along the floor where the
-// cat really goes instead of across the screen while it slides in depth (a
-// front view drifting sideways reads as a crab's walk). A card turned this
-// far is foreshortened as much as a real cat at that angle, and no further:
-// side drawings up to `side` radians, front and back ones up to `ends`, the
-// standing and sitting poses up to `posed`.
-const VIEW = { enter: 0.9, leave: 0.8 };
-const TURN = { side: 0.79, ends: 0.44, posed: 0.52 };
+// A heading is an angle from straight across the screen: 0 across, a quarter
+// turn toward the camera or away from it. The side drawing serves up to
+// `cut` either way (further while trotting, `runCut`: the trot is only drawn
+// from the side), the three-quarter ones beyond; `hold` keeps the view it has
+// near a boundary, so it does not flicker. Each drawing faces its own angle
+// (`at`), and its card turns from square to the camera by what is left
+// between that and the heading, up to `turn`: a turned card is a flat drawing
+// seen at an angle, and much past twenty degrees it reads as a squashed cat.
+// Poses stay square but for a little (`posed`).
+const VIEW = { cut: 0.39, runCut: 0.6, hold: 0.07, at: { side: 0, front: Math.PI / 4, back: -Math.PI / 4 }, turn: 0.4, posed: 0.26 };
 // The floor's shade on the paws (as the standees: how dark at the soles, how
 // much of the floor's colour, how high in model units) and the side light.
 const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.14;
@@ -159,6 +180,16 @@ const look = `
   vec4 both() {
     vec4 a = take(mapA, rectA, at(fitA, offA)), b = take(mapB, rectB, at(fitB, offB));
     return mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), mixB);
+  }
+  // On something soft (a duvet, a sofa, snow) the cat lies in it, not on it:
+  // the card stands lower by sink.x and what is under the surface's line does
+  // not show; the line is soft (sink.y) and, in snow, uneven (sink.z). Model units.
+  uniform vec3 sink;
+  float buried() {
+    if (sink.x <= 0.0) return 0.0;
+    float up = vUv.y * card.y - card.z, x = (vUv.x - 0.5) * card.x;
+    float n = sin(x * 31.0) * 0.5 + sin(x * 73.0 + 1.7) * 0.3 + sin(x * 157.0 + 0.6) * 0.2;
+    return 1.0 - smoothstep(-sink.y, sink.y, up - sink.x - sink.z * n);
   }`;
 const fragmentShader = `
   uniform float opacity, soft, side, mirror, wrap, snow, keyK;
@@ -172,14 +203,16 @@ const fragmentShader = `
   ${look}
   void main() {
     vec4 c = both();
-    float a = c.a;
-    vec3 e = linearToOutputTexel(vec4(c.rgb / max(a, 1e-4) * tint, 1.0)).rgb;
+    float a = c.a * (1.0 - buried());
+    vec3 e = linearToOutputTexel(vec4(c.rgb / max(c.a, 1e-4) * tint, 1.0)).rgb;
     // Blacks at the room's darkest tone (figures.js).
     e = lift + e * (1.0 - lift);
     // The paws stand in the floor's shade, in its colour; the brighter side
     // of the room lights the near flank.
     float up = vUv.y * card.y - card.z;
-    e *= mix(vec3(1.0), feet.rgb, 1.0 - smoothstep(0.0, feet.a, up));
+    e *= mix(vec3(1.0), feet.rgb, 1.0 - smoothstep(0.0, feet.a, up - sink.x));
+    // Where it presses into something soft, the fur just above is in its own dent's shade.
+    if (sink.x > 0.0) e *= mix(0.72, 1.0, smoothstep(0.0, 0.085, up - sink.x));
     // The room's key light on a body with volume: the drawing's outline read
     // as a pillow (its matte, blurred, gives the slope), lit from where the
     // room is brightest. Flat fur inside keeps its own drawn light; the edges
@@ -200,15 +233,20 @@ const fragmentShader = `
     e = 1.0 - (1.0 - e) * (1.0 - bounce * (1.0 - smoothstep(0.0, 0.3, up)));
     if (snow > 0.001 && a > 0.5) {
       // Snow settles on what faces up: fur with nothing just above it (the
-      // back, the head, the top of the tail), thicker as more falls, broken
-      // into clumps.
-      vec2 cell = floor(vec2(vUv.x * card.x, vUv.y * card.y) * 70.0);
-      float n = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+      // back, the head, the top of the tail), thicker as more falls, in soft
+      // clumps (smooth noise: square cells read as a jagged white line), and
+      // in the night's own light, not a white of its own.
+      vec2 q = vec2(vUv.x * card.x, vUv.y * card.y) * 34.0;
+      vec2 qi = floor(q), qf = fract(q);
+      qf = qf * qf * (3.0 - 2.0 * qf);
+      float h00 = fract(sin(dot(qi, vec2(12.9898, 78.233))) * 43758.5453), h10 = fract(sin(dot(qi + vec2(1.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float h01 = fract(sin(dot(qi + vec2(0.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453), h11 = fract(sin(dot(qi + vec2(1.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float n = mix(mix(h00, h10, qf.x), mix(h01, h11, qf.x), qf.y);
       float d = mix(0.01, 0.055, snow) * (0.55 + 0.7 * n);
       float open = 1.0 - max(coverAt(vec2(0.0, d)), coverAt(vec2(0.012, d * 0.7)) * 0.7);
-      float lie = smoothstep(0.35, 0.85, open) * smoothstep(0.0, 0.25, snow);
-      vec3 white = vec3(0.9, 0.93, 0.99) * (0.86 + 0.14 * n);
-      e = mix(e, white, lie * 0.94);
+      float lie = smoothstep(0.25, 0.9, open) * smoothstep(0.0, 0.25, snow);
+      vec3 white = linearToOutputTexel(vec4(min(vec3(1.0), vec3(0.94, 0.96, 1.0) * tint * 1.25) * (0.88 + 0.12 * n), 1.0)).rgb;
+      e = mix(e, white, lie * 0.92);
     }
     if (wrap > 0.0) {
       // Light wrap, over the cached painting: where the room behind is
@@ -236,7 +274,7 @@ const fragmentShader = `
 const depthShader = `
   ${look}
   void main() {
-    if (both().a < 0.5) discard;
+    if (both().a * (1.0 - buried()) < 0.5) discard;
     gl_FragColor = vec4(0.0);
   }`;
 
@@ -284,7 +322,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     await loadGroup('core');
     for (const [name, a] of Object.entries(atlas.actions)) {
       // Model units per atlas pixel (an action packed with more pixels, res, has smaller ones).
-      const k = STAND / (atlas.unit * (a.res ?? 1));
+      const k = (STAND / (atlas.unit * (a.res ?? 1))) * (SIZE[name] ?? 1);
       const frames = a.frames.map(([page, x, y, w, h, ox, oy]) => {
         const fw = w * k, fh = h * k, x0 = ox * k, y0 = -(oy + h) * k;
         // The page's texture is read when the frame is shown (it may have been let go and loaded again).
@@ -295,7 +333,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       let root = null;
       if (a.adv) {
         const R = [0];
-        for (const v of a.adv) R.push(R[R.length - 1] + v / (atlas.unit * (a.res ?? 1)));
+        for (const v of a.adv) R.push(R[R.length - 1] + (v * (SIZE[name] ?? 1)) / (atlas.unit * (a.res ?? 1)));
         root = { R, total: R[R.length - 1] };
       }
       strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : STRIDE[name], root, face: FACE[name] ?? 1, jump: JUMP[name] };
@@ -316,7 +354,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     lampRim: { value: new THREE.Color(0, 0, 0) }, lampFill: { value: new THREE.Color(0, 0, 0) }, lampDir: { value: new THREE.Vector2(0, 1) },
     tint: { value: new THREE.Color(1, 1, 1) },
     feet: { value: new THREE.Vector4(1, 1, 1, FEET.reach) },
-    side: { value: 0 }, mirror: { value: 1 },
+    side: { value: 0 }, mirror: { value: 1 }, sink: { value: new THREE.Vector3() },
     // The backdrop's painting and its remap, lent through the standees.
     paint: P.paint, M: P.M, cur: P.cur, base: P.base, buf: P.buf, wrap: P.wrap, lift: P.lift
   };
@@ -360,33 +398,34 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   probe.all = new THREE.Color();
   let sideTo = 0, keyKTo = 0;
 
-  // Which way the body points, seen from the camera: along the line of sight
-  // (back or front) or across it, and to which side of the screen. Between
-  // the bands the last view holds, so it does not flicker. Then how far the
-  // card turns from facing the camera so the drawing faces the way the body
-  // does (VIEW, TURN): the angle from the way the drawing faces on a card
-  // square to the camera (across the screen, toward the camera or away from
-  // it) to the body's heading, kept within the view's reach.
-  function view(heading, posed, dt) {
+  // Which drawing the body's heading takes, seen from the camera (VIEW), and
+  // to which side of the screen it faces; then how far the card turns from
+  // square to the camera so the drawing faces the way the body does: from the
+  // way the drawing faces on a square card (across the screen, swung toward
+  // the camera or away from it by the view's own angle) to the heading.
+  function view(heading, pose, dt) {
     const dx = here.x - cam.x, dz = here.z - cam.z, d = Math.hypot(dx, dz) || 1;
     const fx = -Math.sin(heading), fz = -Math.cos(heading);
     const away = (fx * dx + fz * dz) / d, across = (fx * -dz + fz * dx) / d;
     st.away = away;
     st.across = across;
     const was = st.view, wasSide = st.side;
-    if (posed || Math.abs(away) < VIEW.leave) st.view = 'side';
-    else if (away > VIEW.enter) st.view = 'back';
-    else if (away < -VIEW.enter) st.view = 'front';
+    // Toward the camera (positive) or away, as an angle from straight across.
+    const lean = Math.asin(clamp(-away, -1, 1));
+    const round = ROUND.has(pose) && !OLD_LOOK;
+    if (!round) st.view = 'side';
+    else {
+      const cut = pose === 'run' ? VIEW.runCut : VIEW.cut;
+      const keep = st.view === 'side' ? Math.abs(lean) < cut + VIEW.hold : (st.view === 'front' ? lean : -lean) > cut - VIEW.hold;
+      if (!keep) st.view = lean > cut ? 'front' : lean < -cut ? 'back' : 'side';
+    }
     if (Math.abs(across) > 0.1) st.side = Math.sign(across);
-    // The drawing's facing on an unturned card: across the screen (x), to the camera (n) or from it.
-    const nx = -dx / d, nz = -dz / d;
-    let ax, az;
-    if (st.view === 'side') { ax = st.side * nz; az = -st.side * nx; }
-    else if (st.view === 'front') { ax = nx; az = nz; }
-    else { ax = -nx; az = -nz; }
+    // The drawing's facing on a square card: across the screen (x) swung toward the camera (n) by the view's angle.
+    const nx = -dx / d, nz = -dz / d, at = VIEW.at[st.view], c = Math.cos(at), sn = Math.sin(at);
+    const ax = c * st.side * nz + sn * nx, az = -c * st.side * nx + sn * nz;
     // Turning about the vertical takes (x, z) to (x cos b + z sin b, z cos b - x sin b).
     const want = Math.atan2(az * fx - ax * fz, ax * fx + az * fz);
-    const reach = st.view !== 'side' ? TURN.ends : posed ? TURN.posed : TURN.side;
+    const reach = round ? VIEW.turn : VIEW.posed;
     const to = OLD_LOOK ? 0 : clamp(want, -reach, reach);
     // A new drawing is put down already turned; the same one turns with the body.
     st.turn = st.view !== was || st.side !== wasSide ? to : st.turn + (to - st.turn) * (1 - Math.exp(-10 * dt));
@@ -403,6 +442,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     // Creeping low (the timid kitten) and the cold walk are gaits of their own.
     if (pace > 0.05 && motion.crawl) return 'crawl';
     if (pace > 0.05 && motion.shiver) return 'shiver';
+    // The full run (a gallop) is asked for (the long run of chapter 5); it has a drawing only for the grown cat.
+    if (pace > 0.05 && motion.gallop && age !== 'kitten' && has(ATLAS.side.gallop)) return 'gallop';
     if (pace > 0.05) return pace > (RUN_PACE[age] ?? RUN_PACE.adult) ? 'run' : 'walk';
     const k = motion.idle?.kind;
     if (k === 'sit' || k === 'yawn') return 'sit';
@@ -457,7 +498,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   // The nearest lamp's light on it (game.js lampLight fills it: rim and fill
   // colours, its bearing on the screen, where it is and how strongly it reaches).
   const lampOut = OLD_LOOK ? null : { rim: U.lampRim.value, fill: U.lampFill.value, dir: U.lampDir.value };
-  const castNow = new THREE.Vector3(), lampDir = new THREE.Vector3();
+  const castNow = new THREE.Vector3(), lampDir = new THREE.Vector3(), sinkTo = new THREE.Vector3();
 
   return {
     root,
@@ -470,10 +511,12 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     lamp: lampOut,
     // Lays the drawing's shadow on the floor under the card: the floor's
     // height and normal there, how dark (the grade's share, less in the air).
-    layShade(groundY, normal, strength) {
-      SU.rise.value = Math.max(0, here.y - groundY) / Math.max(lay.scale, 1e-6);
+    // `lift` (world units) keeps it clear of a soft thing's coarse collision mesh (a duvet's folds).
+    layShade(groundY, normal, strength, lift = 0) {
+      // Sunk into something soft, the drawing's foot is below the surface: the shadow starts at the surface.
+      SU.rise.value = Math.max(0, here.y - groundY) / Math.max(lay.scale, 1e-6) - U.sink.value.x;
       SU.contact.value = SHADE.contact * strength;
-      layShade(S, tmp.set(lay.x, groundY, lay.z), lay.yaw, normal, SHADE.span * STAND, lay.scale, cam);
+      layShade(S, tmp.set(lay.x, groundY + lift, lay.z), lay.yaw, normal, SHADE.span * STAND, lay.scale, cam);
       shade.visible = root.visible !== false;
     },
     // The atlas groups a chapter uses (besides core): loaded now, the others let go.
@@ -492,7 +535,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       st.last.copy(here);
       const pose = pick(motion, age);
       // A pose has only its side drawing; it still faces its own way.
-      view(root.parent ? root.parent.rotation.y : 0, pose !== 'walk' && pose !== 'run' && pose !== 'idle', dt);
+      view(root.parent ? root.parent.rotation.y : 0, pose, dt);
       // Upright, facing the camera, turned with the body (view).
       const yaw = Math.atan2(cam.x - here.x, cam.z - here.z) + st.turn;
       if (pose !== st.pose) st.intro = STANDING.has(st.pose) && age !== 'kitten' ? has(INTRO[pose]) : null;
@@ -521,11 +564,11 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       } else if (pose === 'gather') {
         f = s.jump?.gather[1] ?? 0;
       } else if (GAITS.has(pose) && s.stride) {
-        // Distance over the drawn stride: the paws keep to the floor. Only
-        // the way the drawing walks counts: along its card from the side,
-        // through it from the front or the back.
+        // Distance over the drawn stride: the paws keep to the floor. A gait
+        // measured from the side counts only the way along its card (what
+        // its paws were measured against); the others, all the ground covered.
         const stride = (!s.root && pose === 'run' && RUN_STRIDE[s.name]) || s.stride;
-        const along = st.view === 'side' ? mx * Math.cos(yaw) - mz * Math.sin(yaw) : mx * Math.sin(yaw) + mz * Math.cos(yaw);
+        const along = s.root ? mx * Math.cos(yaw) - mz * Math.sin(yaw) : Math.hypot(mx, mz);
         st.cycle += Math.abs(along) / (stride * H);
         if (s.root) {
           // A measured gait: the drawing whose planted paws were carried back
@@ -541,6 +584,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
           f = Math.floor(p);
           u = p - f;
         }
+      } else if (pose === 'idle' && HOLD[s.name] !== undefined) {
+        f = HOLD[s.name];
       } else if (motion.frame != null && s.atlas) f = clamp(motion.frame, 0, s.n - 1);
       else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
       else {
@@ -562,13 +607,15 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       // Below the paws as far as the drawing goes (a tail swept toward the camera).
       const below = Math.max(BELOW, -box.lo);
       U.card.value.set(box.w, box.h + below, below);
-      card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + below) * (1 - 0.1 * sq), 1);
+      // A held standing drawing breathes a little, so it is not a still.
+      const breath = pose === 'idle' && HOLD[s.name] !== undefined ? 1 + 0.008 * Math.sin(time * 2.3) : 1;
+      card.scale.set(box.w * st.side * (1 + 0.08 * sq), (box.h + below) * (1 - 0.1 * sq) * breath, 1);
       U.mirror.value = st.side;
       // Seen from the front or the back, the drawing's lowest paws are the
       // near pair, half a body toward the camera from the middle: the card
       // stands there. Seen from the side, the near flank is a half body's
       // width toward the camera: the depth is pulled that far.
-      const end = st.view === 'side' ? 0 : 0.44 * H * Math.min(1, Math.abs(st.away ?? 0));
+      const end = st.view === 'side' ? 0 : 0.3 * H * Math.min(1, Math.abs(st.away ?? 0));
       U.pull.value = (st.view === 'side' ? 0.3 : 0.1) * H;
       // The root turns with the body; the card faces the camera, turned by the view's share.
       qYaw.setFromAxisAngle(yAxis, yaw);
@@ -596,9 +643,18 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       lay.yaw = yaw;
       lay.scale = scale;
       SU.depthAt.value = -end / Math.max(scale, 1e-6);
-      SU.depthSpread.value = side ? 0.085 : 0.2;
+      // A dent in something soft is wider than a paw's contact on a floor.
+      SU.depthSpread.value = (side ? 0.085 : 0.2) * (1 + 9 * U.sink.value.x);
       card.position.copy(root.worldToLocal(tmp));
       card.position.y -= below;
+      // What it stands or lies on gives under it (game.js: motion.soft, in
+      // standing heights: how deep lying down, the line's softness, its
+      // unevenness): all the way lying or sitting, less on its feet, not at all in the air.
+      const give = !motion.soft || pose === 'jump' || pose === 'gather' ? 0 : LYING.has(pose) ? 1 : 0.45;
+      sinkTo.set((motion.soft?.[0] ?? 0) * give, motion.soft?.[1] ?? 0.01, (motion.soft?.[2] ?? 0) * give).multiplyScalar(STAND);
+      U.sink.value.lerp(sinkTo, 1 - Math.exp(-8 * dt));
+      if (U.sink.value.x < 1e-4) U.sink.value.x = 0;
+      card.position.y -= U.sink.value.x;
       // The room's light where it stands, looked up now and then and eased toward.
       if (time - st.litAt > 0.2) {
         const toward = tmp.copy(cam).sub(here).setY(0).normalize();

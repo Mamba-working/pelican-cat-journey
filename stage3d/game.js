@@ -306,12 +306,15 @@ function lampLight(p, out) {
   out.fill.copy(bestG.rgb).multiplyScalar(LAMP.fill * k * Math.max(0, front + 0.3));
 }
 const LAMP = { rim: 0.75, fill: 0.16 };
+const glowTop = V();
 function updateGlows(dt, time) {
   for (const g of glows.values()) {
     if (g.follow === 'cat') g.at.set(body.pos.x, body.pos.y + 0.18 * (current.S.unit ?? 1), body.pos.z);
     g.level = damp(g.level, g.on ? 1 : 0, g.rate || 2, dt);
     const s = g.at.clone().project(camera);
-    const size = (g.size || 0.3) * innerHeight;
+    // `world`: its radius in the scene, so it is small far off and wide close by; else a share of the screen.
+    let size = (g.size || 0.3) * innerHeight;
+    if (g.world) { const top = glowTop.copy(g.at); top.y += g.world * (current?.S.unit ?? 1); size = Math.max(9, Math.abs(top.project(camera).y - s.y) * innerHeight); }
     const flicker = g.flicker ? 1 - g.flicker * (0.5 + 0.5 * Math.sin(time * 7.1) * Math.sin(time * 2.3)) : 1;
     g.el.style.transform = `translate(${(s.x * 0.5 + 0.5) * innerWidth - size / 2}px, ${(-s.y * 0.5 + 0.5) * innerHeight - size / 2}px)`;
     g.el.style.width = g.el.style.height = size + 'px';
@@ -355,6 +358,10 @@ const camInv = new THREE.Quaternion(), camLocal = V(), camFocus = V(), camLead =
 const FRAME = { x: 0.8, y: 0.66, pad: 0.03 };
 // How fast a scripted gait goes against the walk (catmove.js walkSpeed).
 const GAIT_PACE = { crawl: 0.6 };
+// Held down, the long run of chapter 5 is a full gallop: this many times the
+// trot's speed, which is the pace the filmed gallop's own stride and rhythm
+// make (1.84 standing heights, 1.85 times a second).
+const SPRINT = 2;
 const attention = new Set();
 function framePoints() {
   const out = [];
@@ -992,10 +999,13 @@ async function uncard() {
 // ---------------------------------------------------------------- speech
 // Words in a bubble over whoever says them: the cat, a standee, or a point.
 const bubbles = [];
-function speak(text, who, seconds = 3.2) {
+// `name`: who it is, written small over the words, so a line is never taken
+// for the story's own voice (which stands at the foot of the frame, unframed).
+function speak(text, who, seconds = 3.2, name = '') {
   const el = document.createElement('div');
   el.className = 'bubble';
   el.textContent = text;
+  if (name) { el.dataset.name = name; el.classList.add('named'); }
   document.body.appendChild(el);
   bubbles.push({ el, who, until: gameTime + seconds });
   requestAnimationFrame(() => el.classList.add('show'));
@@ -1208,7 +1218,7 @@ function poseHints(motion, dt) {
     case 'crouch': motion.rest = 0.38 * smoother(clamp(t / 0.6, 0, 1)); break;
     // Drawn actions of their own (spritecat.js SETS): looking up, collapsing in the snow.
     case 'lookup': case 'collapse': case 'sniff': motion.act = pose.kind; break;
-    case 'scrub': motion.act = pose.act; motion.frame = pose.from + Math.min(pose.to - pose.from, Math.floor(t * 24)); break;
+    case 'scrub': { const span = pose.to - pose.from; motion.act = pose.act; motion.frame = pose.from + Math.sign(span) * Math.min(Math.abs(span), Math.floor(t * 24 * (pose.rate ?? 1))); break; }
   }
 }
 
@@ -1229,7 +1239,7 @@ const D = {
   show: (id, seconds) => figures.show(id, seconds),
   hide: (id, seconds) => figures.hide(id, seconds),
   travel: (id, points, speed, opts) => figures.travel(id, points, speed, opts),
-  // A pose, by name; a 'scrub' plays a drawn action's frames from..to (24 a second) and holds the last.
+  // A pose, by name; a 'scrub' plays a drawn action's frames from..to (24 a second, `rate` times; backwards when `to` is the lower) and holds the last.
   pose(kind, opts = {}) { pose = kind ? { kind, t: 0, ...opts } : null; },
   // A thing that takes up floor (a bowl, the tray) lets the cat right up to it
   // while it uses it, and takes its floor back after.
@@ -1270,7 +1280,7 @@ const D = {
   purr(on) { purring = on; audio.loop('purr', on, 0.45); },
   bell: () => audio.bell(),
   buzz: () => audio.buzz(),
-  music: (name) => audio.music(name),
+  music: (name, rise) => audio.music(name, rise),
   carry(id, offset, rear = offset) { held = { id, offset, rear }; body.mode = 'held'; body.goal = null; },
   // Where a point drawn on a standee sits in the world: x across the picture
   // (flipped with it), y up, z toward the camera, all in standee heights.
@@ -1282,7 +1292,7 @@ const D = {
   release() { held = null; body.mode = 'ground'; },
   lockCamera(on) { cam.lock = on; },
   free(on) { game.free = on; },
-  speak: (text, who, seconds) => speak(text, who, seconds),
+  speak: (text, who, seconds, name) => speak(text, who, seconds, name),
   film: (id, opts) => playFilm(id, opts),
   blizzard: (config) => startBlizzard(config),
   journey(on) { $('journey').classList.toggle('show', on); },
@@ -1361,10 +1371,52 @@ function keyTarget() {
 
 // Things the cat fetches: a small drawing of the thing, glowing, where it lies.
 const things = new Map();
-async function placeThing(id, { item, at, height = 0.08, stand = at, verb = '叼起来', flip = false }) {
+// Drawn half as large again as it would lie there, and named: a thing has to
+// be known at a glance from across the room (its name on a small tag over it).
+const THING_SIZE = 1.5;
+async function placeThing(id, { item, at, height = 0.08, stand = at, verb = `叼起${ITEMS[item].name}`, flip = false }) {
+  height *= THING_SIZE;
   await addFigure(`thing-${id}`, { src: ITEMS[item].src, at, height, ground: true, shadow: 0.35, flip });
-  addGlow({ id: `thing-${id}`, at: [at[0], at[1] + height * 0.55, at[2]], color: 'rgba(255,226,160,0.9)', size: 0.07, strength: 0.75, flicker: 0.12 });
-  things.set(id, { id, item, at, stand, height, verb });
+  addGlow({ id: `thing-${id}`, at: [at[0], at[1] + height * 0.55, at[2]], color: 'rgba(255,226,160,0.9)', size: 0.09, strength: 0.75, flicker: 0.12 });
+  const tag = document.createElement('div');
+  tag.className = 'thingtag';
+  tag.textContent = ITEMS[item].name;
+  document.body.appendChild(tag);
+  const u = current.S.unit ?? 1, top = V(at[0], at[1] + (height + 0.035) * u, at[2]);
+  const follow = () => {
+    const q = toScreen(top);
+    tag.style.transform = q ? `translate(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px) translate(-50%, -100%)` : 'translate(-999px, 0)';
+    tag.classList.toggle('show', Boolean(q) && !game.busy && !albumUp);
+  };
+  steps.add(follow);
+  things.set(id, { id, item, at, stand, height, verb, drop() { steps.delete(follow); tag.remove(); } });
+}
+// The thing found, held up to the player: large in the middle of the screen,
+// its name and what it is. A tap sends it on to the album (so does a moment).
+function found(item, from) {
+  const el = document.createElement('div');
+  el.className = 'found';
+  el.innerHTML = `<div><img src="${item.src}" alt=""><b>${item.name}</b><span>${item.what || ''}</span><em>点一下，收进相册</em></div>`;
+  el.style.setProperty('--fx', `${from ? from.x - innerWidth / 2 : 0}px`);
+  el.style.setProperty('--fy', `${from ? from.y - innerHeight * 0.4 : 0}px`);
+  document.body.appendChild(el);
+  el.getBoundingClientRect();
+  el.classList.add('show');
+  audio.chime(0.28);
+  return new Promise((resolve) => {
+    let timer = 0;
+    const done = () => {
+      if (!el.classList.contains('show')) return;
+      clearTimeout(timer);
+      const r = el.querySelector('img').getBoundingClientRect();
+      el.classList.remove('show');
+      setTimeout(() => el.remove(), 400);
+      resolve({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    };
+    // Not before it has been seen: a tap meant for the scene would send it off unread.
+    setTimeout(() => el.addEventListener('pointerdown', (e) => { e.stopPropagation(); done(); }), 500);
+    timer = setTimeout(done, testMode && knob('auto') ? 700 : 9000);
+  });
 }
 // The cat touches the thing; it lifts off and flies into the album button.
 async function pickUp(t) {
@@ -1378,7 +1430,9 @@ async function pickUp(t) {
   const g = glows.get(`thing-${t.id}`);
   if (g) g.on = false;
   audio.tap(true, 0.3);
-  await flyToAlbum(ITEMS[t.item].src, s);
+  t.drop();
+  const held = ITEMS[t.item].what ? await found(ITEMS[t.item], s) : s;
+  await flyToAlbum(ITEMS[t.item].src, held);
   things.delete(t.id);
   pose = null;
 }
@@ -1489,6 +1543,30 @@ Object.assign(D, {
   whiteWash(k) { $('storm').style.opacity = k.toFixed(3); },
   // The view pulls back to the whole painting, and holds there.
   async pullBack(seconds = 3) { cam.lock = true; await wait(seconds); },
+  // The player holds the screen down (or the space bar) for `seconds` in all;
+  // let go, it waits. `each(k, down, dt)` hears how far along it is, 0 to 1,
+  // every frame. (The test player's ?auto holds it down by itself.)
+  holdFor(seconds, each) {
+    return new Promise((resolve) => { holding = { held: testMode && knob('auto'), t: 0, pace: 0, seconds, each, resolve }; });
+  },
+  // Something eased over some seconds: `each(k)` hears 0 to 1 every frame.
+  glide(seconds, each) {
+    let t = 0;
+    return new Promise((resolve) => {
+      const step = (dt) => { t = Math.min(1, t + dt / seconds); each(smoother(t)); if (t >= 1) { steps.delete(step); resolve(); } };
+      steps.add(step);
+    });
+  },
+  // How quickly a light comes on and goes out from now (a blink needs it quick).
+  glowRate(id, rate) { const g = glows.get(id); if (g) g.rate = rate; },
+  // Whoever is speaking stops (their bubbles go).
+  hush() { for (const b of bubbles) b.until = Math.min(b.until, gameTime); },
+  // A footfall on a kind of ground (a person's, not the cat's).
+  step: (kind) => audio.step(kind, { weight: 6, size: 3 }),
+  // The day's small list (以后·家): [[id, text]...] and which of them are done; null takes it away.
+  today: (items, done) => today(items, done),
+  // A point the frame keeps in view with the cat from now; call what it returns to let it go.
+  watch(point) { const f = () => (typeof point === 'function' ? point() : V(...point)); attention.add(f); return () => attention.delete(f); },
   // How much of the frame the cat (or where it was) fills from now: smaller is wider.
   frame(k) { game.frameK = k; }
 });
@@ -1504,10 +1582,10 @@ Object.defineProperty(D, 'set', { get: () => current?.set ?? null });
 const KITTEN_PX = 200;
 let stripMeta = null;
 const kittenH = () => 0.7 * 0.36 * (current.S.unit ?? 1) * STAGES.kitten.size;
-async function addStrip(id, name, at, { anchor = [0.5, 0.97], hidden = true, flip = false, shadow = 0.1, shade = true, height = null } = {}) {
+async function addStrip(id, name, at, { anchor = [0.5, 0.97], hidden = true, flip = false, shadow = 0.1, shade = true, height = null, ...more } = {}) {
   stripMeta ??= await fetch('sprites/sprites.json').then((r) => r.json());
   const m = stripMeta[name];
-  await addFigure(id, { src: `sprites/${name}.webp`, frames: { cols: m.n, rows: 1, n: m.n, fps: m.fps }, at, height: height ?? (m.fh / KITTEN_PX) * kittenH(), anchor, hidden, flip, shadow, shade, idle: 0 });
+  await addFigure(id, { src: `sprites/${name}.webp`, frames: { cols: m.cols ?? m.n, rows: m.rows ?? 1, n: m.n, fps: m.fps }, at, height: height ?? (m.fh / KITTEN_PX) * kittenH(), anchor, hidden, flip, shadow, shade, idle: 0, ...more });
   return figures.get(id);
 }
 // Moves a standee to a point over some seconds, along an arc `arc` high;
@@ -1537,6 +1615,35 @@ function updateTweens(dt) {
 const paces = [];
 function paceTo(f, to, speed, stride) {
   return new Promise((resolve) => paces.push({ f, from: f.pos.clone(), to: V(...to), speed, stride, d: 0, v: 0, resolve }));
+}
+// 以后·家: the day's small things on a slip of paper; each one done gets its paw print.
+function today(items, done = []) {
+  let el = $('today');
+  if (!items) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'today';
+    el.innerHTML = '<b>今天</b>' + items.map(([id, text]) => `<span data-id="${id}"><i>${PAW_SVG}</i>${text}</span>`).join('');
+    document.body.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('show'));
+  }
+  for (const id of done) {
+    const row = el.querySelector(`[data-id="${id}"]`);
+    if (row && !row.classList.contains('done')) { row.classList.add('done'); audio.chime(0.2); }
+  }
+}
+// Held down (D.holdFor): it eases into going and out of it, never a jolt.
+let holding = null;
+const steps = new Set();
+function updateHolding(dt) {
+  for (const step of [...steps]) step(dt);
+  const h = holding;
+  if (!h) return;
+  const down = h.held || keys.has('Space') || keys.has('ArrowRight') || keys.has('KeyD');
+  h.pace = damp(h.pace, down ? 1 : 0, 3, dt);
+  h.t = Math.min(h.seconds, h.t + dt * h.pace);
+  h.each?.(h.t / h.seconds, down, dt);
+  if (h.t >= h.seconds) { holding = null; h.resolve(); }
 }
 function updatePaces(dt) {
   for (let i = paces.length - 1; i >= 0; i--) {
@@ -1626,18 +1733,25 @@ function unpair() {
   catHolder.visible = true;
   if (sis.now) figures.show(`sis-${sis.now}`, 0.18);
 }
-// The hand: the 2D game's arm (3 drawings, palm up, the sleeve to the right).
+// The hand: the 2D game's arm (3 drawings, palm up, the sleeve to the right),
+// its sleeve drawn on far past where the drawing was cut (tools/sleeve.py), so
+// that at any zoom it runs off the screen: a hand reached in from beyond the
+// picture, not an arm ending in the air; were its end ever in view, it fades.
 // The cupped palm, where the kitten sits, measured on the drawing from its
 // anchor (story.js carries the kitten at the same point).
 const PALM = [0.08, 0.55, 0.04];
+// At night (the ending) the torch lights a small pool: the sleeve goes back
+// into the dark a little past the cuff (`dark`), reaching down to the cat
+// from someone crouched above it (`tilt`, radians).
+const ARM = { anchor: [0.0755, 0.94], rig: { fade: [0.9, 0.995], feet: 0 }, dark: { fade: [0.6, 0.95], feet: 0 } };
 const hand = {
-  async come(at, from, height = kittenH() * 1.55) {
-    // Held out in the air, it throws no silhouette's shadow on the floor, only a faint round one.
-    await addStrip('hand', 'arm', from, { hidden: true, anchor: [0.27, 0.94], shadow: 0.14, shade: false, height });
+  async come(at, from, height = kittenH() * 1.55, { seconds = 2.2, dark = false, tilt = 0 } = {}) {
+    // Held out in the air, it throws no silhouette's shadow on the floor, only a wide faint round one.
+    await addStrip('hand', 'arm', from, { hidden: true, anchor: ARM.anchor, rig: dark ? ARM.dark : ARM.rig, shadow: height * 1.3, shadowK: 0.3, shade: false, height, tilt, soft: dark, tint: dark ? [0.98, 0.9, 0.8] : null });
     figures.get('hand').hold = 0;
     figures.show('hand', 0.8);
     attention.add(hand.seen);
-    await tween(figures.get('hand'), at, 2.2);
+    await tween(figures.get('hand'), at, seconds);
   },
   seen: () => (figures.get('hand')?.opacity > 0.1 ? hand.palm() : null),
   palm: () => (figures.get('hand') ? figures.pointOn('hand', PALM, camera) : V()),
@@ -1839,6 +1953,10 @@ async function setupAct(act) {
   body.teleport(...act.spawn.at, act.spawn.heading ?? 0);
   await placeSister(act.sister);
   pose = null; faceTo = null; held = null; growth = null;
+  // Whatever the last chapter left (the cat hidden in her arms at the ending,
+  // carried on a palm), this one starts with it on its own feet, in sight.
+  catHolder.visible = true;
+  body.mode = 'ground';
   figures.clear();
   clearGlows();
   figures.shared.lift.value.fromArray(current.S.lift ?? [0, 0, 0]);
@@ -1874,6 +1992,12 @@ async function playAct(index) {
   game.live = [];
   game.more = [];
   runHold = null;
+  holding = null;
+  for (const t of things.values()) t.drop();
+  things.clear();
+  steps.clear();
+  today(null);
+  D.hush();
   snowK = 1;
   game.frameK = null;
   clearWallShadows();
@@ -2063,6 +2187,7 @@ canvas.addEventListener('pointerdown', (e) => {
   rouse();
   if (!e.isPrimary) return;
   if (runHold) { runHold.held = true; runHold.at = performance.now(); return; }
+  if (holding) { holding.held = true; return; }
   press = { x: e.clientX, y: e.clientY, id: e.pointerId, hold: 0, moved: false, purred: false };
   if (canPurr() && catAt(e.clientX, e.clientY)) {
     const p = press;
@@ -2081,6 +2206,7 @@ function release(e, tap) {
     runHold.held = false;
     return;
   }
+  if (holding) { holding.held = false; return; }
   if (!press || e.pointerId !== press.id) return;
   const p = press;
   press = null;
@@ -2472,9 +2598,17 @@ let pawMode = 'ground', pawHop = false, stepAt = 0, frontAt = 0;
 function surfaceAt(p) {
   const R = SURFACES[current.id];
   if (!R) return 'wood';
-  const r = (R.regions || []).find(({ min, max }) => p.x >= min[0] && p.x <= max[0] && p.y >= min[1] && p.y <= max[1] && p.z >= min[2] && p.z <= max[2]);
+  const r = (R.regions || []).find(({ min, max, hd }) => {
+    // The house stands askew to the axes: its things are boxed along its own (story.js HD: depth, right, height).
+    if (hd) { const d = -0.6 * p.x - 0.8 * p.z, r = 0.8 * p.x - 0.6 * p.z; return d >= hd.d[0] && d <= hd.d[1] && r >= hd.r[0] && r <= hd.r[1] && p.y >= hd.y[0] && p.y <= hd.y[1]; }
+    return p.x >= min[0] && p.x <= max[0] && p.y >= min[1] && p.y <= max[1] && p.z >= min[2] && p.z <= max[2];
+  });
   return r ? r.kind : R.ground;
 }
+// How far the cat sinks into what it is on (spritecat.js: lying, in standing
+// heights; how soft the line; how uneven), so it lies in a duvet or the snow
+// and not on top of them like a cut-out. A floor gives nothing.
+const GIVE = { soft: [0.07, 0.012, 0.004], snow: [0.11, 0.022, 0.03], rug: [0.015, 0.008, 0.003] };
 function listenPaws(dt) {
   const was = pawMode, hopped = pawHop, size = body.k;
   pawMode = body.mode;
@@ -2649,6 +2783,7 @@ function update(dt) {
   tickTime(dt);
   updateTweens(dt);
   updatePaces(dt);
+  updateHolding(dt);
   updateWallShadows(dt);
   if (!body.world) return;
   if (growth) {
@@ -2662,7 +2797,7 @@ function update(dt) {
   if (figures.tintTo) figures.tint.lerp(figures.tintTo, 1 - Math.exp(-dt * 2));
 
   let wish = (!game.busy || game.free) && !memory ? keyWish() : null;
-  if (runHold && (runHold.held || gameTime < runHold.burst || keys.has('ArrowRight') || keys.has('KeyD') || keys.has('Space'))) wish = runHold.dir.clone().multiplyScalar(body.runSpeed * runHold.slow);
+  if (runHold && (runHold.held || gameTime < runHold.burst || keys.has('ArrowRight') || keys.has('KeyD') || keys.has('Space'))) wish = runHold.dir.clone().multiplyScalar(body.runSpeed * runHold.slow * (gaitNow ? 1 : SPRINT));
   body.blockers = figures.blockers();
   let motion = {};
   if (body.mode === 'held' && held) {
@@ -2684,6 +2819,10 @@ function update(dt) {
   poseHints(motion, dt);
   // A gait the story asks for: creeping low, walking in the cold.
   if (gaitNow) motion[gaitNow] = 1;
+  // Running flat out (the hold of chapter 5), once past the trot's speed.
+  else if (runHold && body.speed > body.runSpeed * 1.2) motion.gallop = 1;
+  // What it is on gives under it (a duvet, a sofa, the snow).
+  motion.soft = body.mode === 'held' ? null : GIVE[surfaceAt(body.pos)] ?? null;
   behave(motion, dt, wish);
   followZones();
   motionNow = motion;
@@ -2737,7 +2876,7 @@ function update(dt) {
     shadow.visible = true;
     // The drawn cat throws its own shadow, from the drawing it shows (spritecat.js).
     if (cat.shade) {
-      cat.layShade(g.y, g.normal, gradeNow?.shadow ?? 1);
+      cat.layShade(g.y, g.normal, gradeNow?.shadow ?? 1, GIVE[surfaceAt(body.pos)] ? 0.025 * u : 0);
       shadow.visible = false;
     }
     // Hidden (in the little house), it throws none.

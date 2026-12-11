@@ -1,5 +1,9 @@
 // Music and room sounds share one AudioContext, unlocked by the first click.
-// Two pieces: the Bach prelude for the first acts, the Swan after she leaves.
+// One recording carries the whole story (Down by the Salley Gardens, an Irish
+// whistle and a cello), a part of it for each of the story's feelings: the
+// whistle's verse for the days together, the cello's for after she has gone,
+// and the two of them together, rising to the tune's height, from the moment
+// the two taps are answered to the end.
 const FILES = {
   quilt: 'assets/sound/quilt.m4a',
   purr: 'assets/sound/purr.m4a',
@@ -8,8 +12,17 @@ const FILES = {
   clock: 'assets/sound/clockTick.m4a',
   paws: 'assets/sfx/paws.m4a'
 };
-const MUSIC = { bach: 'assets/sound/bach-prelude.m4a', swan: 'assets/sound/the-swan.m4a' };
-const LEVEL = { bach: 0.42, swan: 0.5 };
+const MUSIC = { salley: 'assets/sound/salley-gardens.m4a' };
+// A cue is a stretch of a piece (seconds), cut where the players breathe: it
+// loops by fading its end into its own beginning, or plays once to its end.
+const CUES = {
+  days: { piece: 'salley', from: 4.55, to: 65.2, level: 0.46, loop: true },
+  home: { piece: 'salley', from: 4.55, to: 65.2, level: 0.34, loop: true },
+  apart: { piece: 'salley', from: 65.45, to: 133.1, level: 0.56, loop: true },
+  hope: { piece: 'salley', from: 133.05, to: 225.5, level: 0.6, loop: false }
+};
+// A loop's end and beginning overlap this long.
+const SEAM = 0.7;
 // The two taps are notes of one phrase (2D sound.js): the call, then the answer.
 const CALL = [659.25, 830.61], ANSWER = [987.77, 1318.51];
 // Paws: one sprite of CC0 hits (Kenney, Impact Sounds; assets/sfx/CREDITS.txt),
@@ -60,32 +73,54 @@ export class GameAudio {
     if (this.wanted) this.music(this.wanted);
   }
 
-  // Crossfade to a piece; it keeps looping until another is asked for.
-  async music(name) {
+  // Crossfade to a cue; a looping one keeps going until another is asked for.
+  // `rise`: how long it takes to come up (the ending's enters under the wind).
+  async music(name, rise = 1.8) {
     this.wanted = name;
     if (!this.ctx) return;
     if (this.current === name) return;
-    const old = this.tracks[this.current];
+    const old = this.track;
     this.current = name;
+    this.track = null;
     if (old) {
+      clearTimeout(old.timer);
       old.g.gain.setTargetAtTime(0, this.ctx.currentTime, 1.2);
-      old.src.stop(this.ctx.currentTime + 6);
-      delete this.tracks[old.name];
+      for (const v of old.voices) v.stop(this.ctx.currentTime + 6);
     }
-    if (!name) return;
-    const buffer = await this.musicLoad[name];
+    const cue = CUES[name];
+    if (!cue) return;
+    const buffer = await this.musicLoad[cue.piece];
     if (!buffer || this.current !== name) return;
-    const src = this.ctx.createBufferSource();
     const g = this.ctx.createGain();
-    src.buffer = buffer;
-    src.loop = true;
     g.gain.value = 0;
-    src.connect(g).connect(this.musicBus);
-    src.start();
-    g.gain.setTargetAtTime(LEVEL[name], this.ctx.currentTime, 1.8);
-    this.tracks[name] = { name, src, g };
+    g.connect(this.musicBus);
+    g.gain.setTargetAtTime(cue.level, this.ctx.currentTime, rise / 3);
+    this.track = { name, cue, buffer, g, voices: [], timer: 0, began: this.ctx.currentTime };
+    this.pass(this.track, this.ctx.currentTime, true);
     this.duck(this.ducked);
   }
+
+  // One pass over the cue's stretch from `at`; a looping cue's next pass is
+  // started under this one's last SEAM seconds.
+  pass(track, at, first = false) {
+    const { cue } = track, len = cue.to - cue.from;
+    const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    src.buffer = track.buffer;
+    src.connect(g).connect(track.g);
+    g.gain.setValueAtTime(first ? 1 : 0, at);
+    if (!first) g.gain.linearRampToValueAtTime(1, at + SEAM);
+    const out = cue.loop ? SEAM : 2.5;
+    g.gain.setValueAtTime(1, at + len - out);
+    g.gain.linearRampToValueAtTime(0, at + len);
+    src.start(at, cue.from, len + 0.05);
+    track.voices = [...track.voices.slice(-1), src];
+    if (!cue.loop) return;
+    const next = at + len - SEAM;
+    track.timer = setTimeout(() => { if (this.track === track) this.pass(track, Math.max(next, this.ctx.currentTime)); }, Math.max(0, (next - this.ctx.currentTime - 0.4) * 1000));
+  }
+
+  // How long the cue playing now has been going, in seconds (for a scene to keep time with it).
+  get musicTime() { return this.track ? this.ctx.currentTime - this.track.began : 0; }
 
   duck(on) {
     this.ducked = on;
@@ -396,6 +431,25 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
     n.connect(f).connect(g).connect(this.master);
     n.start(t0);
+  }
+
+  // One leaf of a flip-book passing the thumb: a short dry tick (a page's long
+  // swish at every leaf was a whole burst of pages turning), never closer than
+  // a sixteenth of a second apart.
+  flick(gain = 0.1) {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    if (t0 - (this.flicked ?? -1) < 0.06) return;
+    this.flicked = t0;
+    const n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    n.buffer = this.noise(0.45);
+    f.type = 'bandpass';
+    f.Q.value = 1.6;
+    f.frequency.value = 2400 + Math.random() * 1000;
+    g.gain.setValueAtTime(gain, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.04);
+    n.connect(f).connect(g).connect(this.master);
+    n.start(t0, Math.random() * 0.3, 0.06);
   }
 
   // A small bright chime: a thing settling into the album.

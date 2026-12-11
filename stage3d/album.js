@@ -77,11 +77,53 @@ export class Album {
 
   turn(d) {
     if (this.busy) return;
-    const to = Math.max(0, Math.min(this.pages.length - 1, this.at + d));
-    if (to === this.at) return;
+    this.flipTo(this.at + d);
+  }
+
+  // The page turns as a leaf of paper does: the old page lifts off its side
+  // and comes over the spine, the next spread already lying under it, and
+  // what was printed on its back comes down as the other page. A turn asked
+  // for while one is under way lets that one land at once.
+  flipTo(to, seconds = 0.72) {
+    to = Math.max(0, Math.min(this.pages.length - 1, to));
+    if (to === this.at) return Promise.resolve();
+    this.turning?.();
+    const fwd = to > this.at, book = this.left.parentNode;
+    const oldL = this.left.cloneNode(true), oldR = this.right.cloneNode(true);
     this.at = to;
-    this.sound?.paper();
     this.render();
+    this.sound?.paper();
+    // The leaf: its face the old page of the side it leaves, its back the new page of the side it lands on.
+    const leaf = document.createElement('div');
+    leaf.className = `turnleaf ${fwd ? 'fwd' : 'bwd'}`;
+    const face = fwd ? oldR : oldL, back = (fwd ? this.left : this.right).cloneNode(true);
+    face.classList.add('face');
+    back.classList.add('back');
+    // The side it lands on keeps its old page until the leaf is down on it.
+    const under = fwd ? oldL : oldR;
+    under.classList.add('under');
+    const shade = document.createElement('div');
+    shade.className = `leafshade ${fwd ? 'fwd' : 'bwd'}`;
+    leaf.append(face, back);
+    book.append(under, shade, leaf);
+    const turn = fwd ? -180 : 180, ms = seconds * 1000, ease = 'cubic-bezier(.42,.02,.3,1)';
+    const anim = leaf.animate([{ transform: 'perspective(2200px) rotateY(0deg)' }, { transform: `perspective(2200px) rotateY(${turn}deg)` }], { duration: ms, easing: ease, fill: 'forwards' });
+    // Edge-on it is in its own shade. (On each side of the leaf, not on the leaf: a filter there would press its two sides into one.)
+    for (const side of [face, back]) side.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(.8)' }, { filter: 'brightness(1)' }], { duration: ms, easing: ease });
+    shade.animate([{ opacity: 0 }, { opacity: 0.55, offset: 0.45 }, { opacity: 0 }], { duration: ms, easing: ease });
+    return new Promise((resolve) => {
+      const land = () => {
+        if (this.turning !== land) return;
+        this.turning = null;
+        anim.cancel();
+        leaf.remove();
+        under.remove();
+        shade.remove();
+        resolve();
+      };
+      this.turning = land;
+      anim.finished.then(land, land);
+    });
   }
 
   head(p) { return `<div class="pg-title">${p.title}</div><div class="pg-no">${this.at} / ${this.pages.length - 1}</div>`; }
@@ -108,7 +150,7 @@ export class Album {
     this.left.classList.remove('later');
     this.right.classList.remove('later');
     const done = this.filled.has(p.id);
-    this.left.innerHTML = this.head(p) + (done ? this.photoHTML(p, true) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}">${p.note}</div>` : this.slotHTML(p));
+    this.left.innerHTML = this.head(p) + (done ? this.photoHTML(p, true) + this.keepHTML(p) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}">${p.note}</div>` : this.slotHTML(p));
     this.right.innerHTML = done ? this.popHTML(p) : this.stamp(60, 64);
     if (done) {
       const ph = $('.photo', this.left);
@@ -132,7 +174,14 @@ export class Album {
 
   slotHTML(p) {
     const it = this.items[p.item];
-    return `<div class="slot">${it ? `<img src="${it.src}" alt="">` : ''}</div>`;
+    return `<div class="slot">${it ? `<img src="${it.src}" alt="">` : ''}</div>` + (it ? `<div class="what">这一页，等着一样东西：${it.name}</div>` : '');
+  }
+
+  // The thing that brought the photo out stays on its page, taped by the
+  // photo's corner with its name: what it stands for is the page's own note.
+  keepHTML(p) {
+    const it = this.items[p.item];
+    return it ? `<div class="keep" title="${it.what || ''}"><img src="${it.src}" alt=""><span>${it.name}</span></div>` : '';
   }
 
   // Frames are measured on the pop-up image (3:2). The pop box on the page is
@@ -180,14 +229,14 @@ export class Album {
     show(0);
     let x0 = null, f0 = 0;
     corner.addEventListener('pointerdown', (e) => { e.stopPropagation(); x0 = e.clientX; f0 = f; corner.setPointerCapture(e.pointerId); });
-    corner.addEventListener('pointermove', (e) => { if (x0 === null) return; const k = f0 + Math.round((x0 - e.clientX) / 14); if (k !== f) { show(k); this.sound?.paper(0.08); this.flipped = (this.flipped || 0) + 1; } });
+    corner.addEventListener('pointermove', (e) => { if (x0 === null) return; const k = f0 + Math.round((x0 - e.clientX) / 14); if (k !== f) { show(k); this.sound?.flick(); this.flipped = (this.flipped || 0) + 1; } });
     corner.addEventListener('pointerup', () => { x0 = null; });
     this.flipShow = show;
   }
 
   async playFlip(times = 1) {
     if (!this.flipShow) return;
-    for (let k = 0; k < this.hug.length * times; k++) { this.flipShow(k); this.sound?.paper(0.05); await this.wait(0.12); }
+    for (let k = 0; k < this.hug.length * times; k++) { this.flipShow(k); this.sound?.flick(); await this.wait(0.12); }
     this.flipShow(this.hug.length - 1);
   }
 
@@ -413,9 +462,12 @@ export class Album {
     slot.classList.add('filled');
     this.sound?.tap(true, 0.35);
     this.sound?.note(987.77, 0.14);
+    // What it is, under it, before the photo it brings out takes the slot's place.
+    const what = $('.what', this.left), it = this.items[this.pages[this.at].item];
+    if (what && it?.what) { what.textContent = it.what; what.classList.add('got'); }
     await el.animate([{ transform: `translate(${dx}px,${dy}px) scale(1.25)`, opacity: 1 }, { transform: `translate(${dx}px,${dy}px) scale(.9)`, opacity: 0 }], { duration: 380, fill: 'forwards' }).finished;
     el.remove();
-    await this.wait(0.35);
+    await this.wait(this.auto ? 0.35 : 2.6);
   }
 
   // The cat brought a thing: its page opens and the player fills it.
@@ -439,7 +491,7 @@ export class Album {
 
   // Rub, pull up, watch: the three gestures of a page.
   async fill(p) {
-    this.left.innerHTML = this.head(p) + this.photoHTML(p, false) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}" style="opacity:0;transition:opacity 1.6s">${p.note}</div>`;
+    this.left.innerHTML = this.head(p) + this.photoHTML(p, false) + this.keepHTML(p) + `<div class="pg-note ${p.imagined ? 'imagined' : ''}" style="opacity:0;transition:opacity 1.6s">${p.note}</div>`;
     const ph = $('.photo', this.left);
     this.prompt('用手指擦一擦照片，它会慢慢显出来');
     await this.rub(ph);
@@ -482,49 +534,60 @@ export class Album {
     await this.waitClose('合上相册');
   }
 
-  // Ending: the tape comes away and the first photo turns over by itself.
+  // Ending: the tape that held the first photo down has come loose; the
+  // player turns it over at last (the tap that only shook it in chapter 1).
   async unseal() {
     this.filled.add(this.pages[1].id);
     this.at = 1;
     this.sealed = true;
     this.render();
-    this.root.classList.add('show');
+    this.root.classList.add('show', 'working');
+    this.sound?.paper();
     this.busy = true;
-    await this.wait(1.8);
+    await this.wait(1.6);
     const ph = $('.photo', this.left);
     ph.classList.add('unsealed');
     this.sound?.paper(0.35);
-    await this.wait(1.9);
-    ph.classList.add('flip');
-    this.sound?.paper(0.3);
     this.sealed = false;
     this.persist();
-    await this.wait(6);
-    this.busy = false;
+    await this.wait(1.5);
+    this.prompt('胶带松开了。点一下照片，翻到背面');
+    ph.classList.add('ready');
+    await new Promise((res) => {
+      ph.onclick = () => { ph.onclick = () => this.tapPhoto(this.pages[1], ph); ph.classList.remove('ready'); ph.classList.add('flip'); this.sound?.paper(0.3); res(); };
+      if (this.auto) setTimeout(() => ph.onclick(), 600);
+    });
+    this.prompt('');
+    await this.wait(5.5);
   }
 
-  // Ending: the first page of "以后" gets its photo.
+  // Ending: the first page of "以后" gets its photo, rubbed clear like every other.
   async later() {
-    this.at = this.pages.findIndex((p) => p.kind === 'later');
+    await this.flipTo(this.pages.findIndex((p) => p.kind === 'later'), 0.9);
     this.laterShown = true;
     this.persist();
     const p = this.pages[this.at];
     this.left.classList.remove('later');
-    this.left.innerHTML = `<div class="pg-title">以后</div><div class="pg-no">${this.at} / ${this.pages.length - 1}</div>` + this.photoHTML(p, false) + `<div class="pg-note imagined" style="opacity:0;transition:opacity 2s 3.5s">${p.note}</div>`;
+    this.left.innerHTML = `<div class="pg-title">以后</div><div class="pg-no">${this.at} / ${this.pages.length - 1}</div>` + this.photoHTML(p, false) + `<div class="pg-note imagined" style="opacity:0;transition:opacity 1.6s">${p.note}</div>`;
     this.right.classList.add('later');
     this.right.innerHTML = `<div class="pg-title" style="left:50%;top:50%;transform:translate(-50%,-50%);opacity:.4">以后</div>`;
-    this.sound?.paper();
-    await this.wait(0.4);
-    $('.photo', this.left).classList.add('developed');
+    await this.wait(0.5);
+    this.prompt('这一页有照片了。用手指擦一擦');
+    await this.rub($('.photo', this.left));
+    this.prompt('');
     $('.pg-note', this.left).style.opacity = 1;
-    await this.wait(6.5);
+    await this.wait(5);
+    this.root.classList.remove('working');
   }
 
   // Chapter 4: the cat turns the pages by itself, to the empty ones.
   async leaf() {
     this.root.classList.add('show');
     this.busy = true;
-    for (let i = 1; i < this.pages.length; i++) { this.at = i; this.render(); this.sound?.paper(0.25); await this.wait(i === this.pages.length - 1 ? 0.1 : 0.9); }
+    this.at = 1;
+    this.render();
+    await this.wait(0.9);
+    for (let i = 2; i < this.pages.length; i++) { await this.flipTo(i, 0.6); await this.wait(i === this.pages.length - 1 ? 0.1 : 0.45); }
     await this.wait(2.4);
     this.busy = false;
   }

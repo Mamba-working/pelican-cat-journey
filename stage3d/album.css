@@ -118,3 +118,25 @@
 #visitors.crouch{opacity:1}
 #visitors.crouch img:first-child{transform:translateY(34vh) scaleY(.78)}
 #visitors.crouch img:last-child{transform:translateY(36vh) scaleY(.76) scaleX(-1)}
+/* A page turning: a leaf of paper over the spine, the old page on its face
+   and the next on its back; the side it lands on keeps its old page under it. */
+.turnleaf{position:absolute;top:0;bottom:0;width:50%;z-index:6;transform-style:preserve-3d;pointer-events:none;will-change:transform}
+.turnleaf.fwd{left:50%;transform-origin:0 50%}
+.turnleaf.bwd{left:0;transform-origin:100% 50%}
+.turnleaf>.page{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.turnleaf>.back{transform:rotateY(180deg)}
+.book>.under{position:absolute;top:0;bottom:0;width:50%;z-index:4;pointer-events:none}
+.book>.under.l{left:0}.book>.under.r{left:50%}
+.leafshade{position:absolute;top:0;bottom:0;width:50%;z-index:5;pointer-events:none;opacity:0}
+.leafshade.fwd{left:0;background:linear-gradient(270deg,rgba(40,22,8,.55),rgba(40,22,8,0) 70%)}
+.leafshade.bwd{left:50%;background:linear-gradient(90deg,rgba(40,22,8,.55),rgba(40,22,8,0) 70%)}
+/* The first photo, its tape loose: it asks to be turned. */
+.photo.ready{animation:ready 1.5s ease-in-out infinite}
+@keyframes ready{50%{box-shadow:0 0 0 5px rgba(255,226,170,.55),0 0 22px 6px rgba(255,205,130,.45)}}
+/* A page waiting for its thing says which; with the thing in, what it is. */
+.what{position:absolute;left:10%;right:10%;bottom:9%;text-align:center;font-size:clamp(12px,1.5vw,15px);line-height:1.8;letter-spacing:.08em;color:#5b3a1e;opacity:.6;transition:opacity .6s}
+.what.got{opacity:1}
+/* The thing that brought a photo out, taped by its corner with its name. */
+.keep{position:absolute;right:5%;top:56%;width:19%;display:flex;flex-direction:column;align-items:center;gap:2px;transform:rotate(7deg);z-index:2;pointer-events:none;animation:fadein .8s}
+.keep img{width:100%;aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 3px 5px rgba(50,30,10,.4))}
+.keep span{font-size:clamp(10px,1.2vw,13px);letter-spacing:.14em;color:#5b3a1e;background:rgba(251,246,234,.9);padding:0 7px 1px;border-radius:2px;box-shadow:0 1px 2px rgba(50,30,10,.25);white-space:nowrap}
