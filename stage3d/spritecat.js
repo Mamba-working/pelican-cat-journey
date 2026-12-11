@@ -33,11 +33,12 @@ const SETS = {
 // tools/pack_atlas.py, sprites/atlas/), by view. Stretching and sitting down
 // are MAGI-2 videos of the same drawings (tools/video_to_anim.py). A pose found here is drawn
 // from the atlas; anything else still from the strips above.
-// The filmed run is a bound (the hind legs push off together and the body
-// folds and stretches): it reads as a rabbit's hop. Until a trot is filmed,
-// running is the filmed walk at a brisker pace, its paws still kept planted.
+// The walk and the trot were filmed with the camera still and the cat really
+// crossing the picture (walkx, trotx), so their strides are the ones the
+// paws make on the floor; a run filmed bounding (both hind legs pushing off
+// together) read as a rabbit's hop and is not used.
 const ATLAS = {
-  side: { walk: 'walkv2', run: 'walkv2', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv' },
+  side: { walk: 'walkx', run: 'trotx', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv' },
   front: { walk: 'walkfrontv', run: 'walkfrontv' },
   back: { walk: 'walkbackv', run: 'walkbackv' }
 };
@@ -45,9 +46,11 @@ const ATLAS = {
 const FACE = { walkfront12: -1 };
 // The kitten's own filmed actions (chapter 1), drawn as big as the grown cat's
 // in the atlas and made small by the body's size, as its strips are.
-// The timid kitten goes low whatever its pace: the filmed creep walks it, and
-// run, it scurries in the same crouch (the drawn kitten run is a rabbit's hop).
-const ATLAS_KITTEN = { side: { crawl: 'kcrawlv', walk: 'kcrawlv', run: 'kcrawlv', tap: 'ktap2v' } };
+// The kitten's own filmed gaits: a small upright walk (kwalkx), a quick low
+// scurry when it runs (kcrawlx: frightened, it runs crouched), and a slow
+// creep when the script asks for one (kcrawlv). The drawn kitten run was a
+// rabbit's hop.
+const ATLAS_KITTEN = { side: { crawl: 'kcrawlv', walk: 'kwalkx', run: 'kcrawlx', tap: 'ktap2v' } };
 // Played once before a pose's loop when the cat was on its feet: sitting
 // down before sitting, or before washing (it washes sitting).
 const INTRO = { sit: 'sitdownv', lick: 'sitdownv' };
@@ -66,11 +69,10 @@ const STAND = 0.7, MARGIN = 4;
 // The card reaches this far below the paws (model units), for a squash.
 const BELOW = 0.04;
 const GAITS = new Set(['walk', 'run', 'crawl', 'shiver']);
-// The pace (speed over the cat's size) where the run takes over from the walk.
-// The filmed walk's own pace is about 0.28 and the run's about 2.1: switching
-// halfway between (by ratio) keeps either gait's legs within 2.8 times their
-// filmed rate. The kitten's drawn gaits are closer together.
-const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 1.2 };
+// The pace (speed over the cat's size) where the run takes over from the
+// walk: between the walking and running speeds of each age (story.js STAGES),
+// a grown cat's 0.42 and 1.0, a kitten's 0.51 and 0.79.
+const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 0.65 };
 // Toward or away from the camera the old drawn walks also served the run; a
 // longer stride kept their eight drawings from spinning.
 const RUN_STRIDE = { walkfront12: 1.4, walkback12: 1.4 };
@@ -87,6 +89,9 @@ const KEY = { base: 0.18, lean: 0.2 }, BOUNCE = 0.12;
 // The shadow from the drawing: how dark the contact under the paws and the
 // cast along the key light may get, and its colour (a warm dark, multiplied
 // into the floor so the painting's own colour stays under it).
+// How much of the drawing's width counts as solid against furniture (the
+// tail's last wisp may brush past).
+const SPAN = 0.9;
 const SHADE = { contact: 0.85, cast: [0.24, 0.32], dark: [0.4, 0.3, 0.25], span: 3.4 };
 // A slow loop holds each drawing and dissolves into the next over its last
 // moments (seconds); a change of pose or view dissolves as quickly.
@@ -315,8 +320,9 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   }
   if (atlas) {
     await loadGroup('core');
-    const k = STAND / atlas.unit;   // model units per atlas pixel
     for (const [name, a] of Object.entries(atlas.actions)) {
+      // Model units per atlas pixel (an action packed with more pixels, res, has smaller ones).
+      const k = STAND / (atlas.unit * (a.res ?? 1));
       const frames = a.frames.map(([page, x, y, w, h, ox, oy]) => {
         const fw = w * k, fh = h * k, x0 = ox * k, y0 = -(oy + h) * k;
         // The page's texture is read when the frame is shown (it may have been let go and loaded again).
@@ -327,7 +333,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       let root = null;
       if (a.adv) {
         const R = [0];
-        for (const v of a.adv) R.push(R[R.length - 1] + v / atlas.unit);
+        for (const v of a.adv) R.push(R[R.length - 1] + v / (atlas.unit * (a.res ?? 1)));
         root = { R, total: R[R.length - 1] };
       }
       strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : STRIDE[name], root, face: FACE[name] ?? 1, jump: JUMP[name] };
@@ -393,6 +399,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   const keyTo = new THREE.Vector3(0, 0.55, 0.83), bounceTo = new THREE.Color(0, 0, 0), lightTo = new THREE.Vector3(0.3, 0.8, -0.42).normalize();
   let castTo = SHADE.cast[0];
   // Where the card stands on the floor this frame (for the shadow), and the floor's frame there.
+  const span = { dir: new THREE.Vector3(1, 0, 0), a: 0, b: 0 };
   const lay = { x: 0, z: 0, yaw: 0, scale: 1 }, basis = new THREE.Matrix4(), bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3();
   probe.all = new THREE.Color();
   let sideTo = 0, keyKTo = 0;
@@ -480,6 +487,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     sprite: true,
     shadow,
     shade: OLD_LOOK ? null : shade,
+    span,
     // Test only: what is drawn now.
     get state() { return { pose: st.pose, strip: st.strip?.name, frame: st.frame, cycle: st.cycle, view: st.view, side: st.side, H: STAND * root.getWorldScale(tmp).y, stride: st.strip?.stride }; },
     // The nearest lamp's light on it (game.js lampLight): rim colour, fill colour, its bearing on the screen.
@@ -607,6 +615,13 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       shadow.yaw = yaw;
       shadow.length = box.w * scale * (side ? 0.95 : 1.1);
       shadow.depth = H * (side ? 1.1 : 1.5);
+      // What the drawing spans across the picture, from the body's spot (catmove.js visualSeg).
+      const ext = s.atlas ? s.frames[((f % s.n) + s.n) % s.n] : null;
+      const lo = ext ? (s.face > 0 ? ext.x0 : -(ext.x0 + ext.fw)) : -box.w / 2, hi = ext ? (s.face > 0 ? ext.x0 + ext.fw : -ext.x0) : box.w / 2;
+      const ea = st.side > 0 ? lo : -hi, eb = st.side > 0 ? hi : -lo;
+      span.dir.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      span.a = SPAN * ea * scale + across;
+      span.b = SPAN * eb * scale + across;
       lay.x = tmp.x;
       lay.z = tmp.z;
       lay.yaw = yaw;

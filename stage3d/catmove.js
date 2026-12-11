@@ -88,6 +88,8 @@ export class CatBody {
     this.k = k;
     this.R = 0.105 * S * k;
     this.HALF = 0.1 * S * k;
+    // The drawn tail and paws as a thin rod (visualSeg).
+    this.VR = 0.035 * S * k;
     this.BODY_Y = 0.14 * S * k;
     this.CAT_H = 0.27 * S * k;
     this.STEP_UP = 0.075 * S;
@@ -119,6 +121,46 @@ export class CatBody {
       V(p.x - f.x * this.HALF, p.y + this.BODY_Y, p.z - f.z * this.HALF),
       V(p.x + f.x * this.HALF, p.y + this.BODY_Y, p.z + f.z * this.HALF)
     );
+  }
+
+  // What the drawing spans across the picture (spritecat.js span: offsets a, b
+  // along the card's horizontal direction from the body's spot). The tail and
+  // the head are drawn there whatever way the body points, and must go into
+  // furniture no more than the body may: what is seen is what collides.
+  visualSeg(p) {
+    const v = this.visual;
+    if (!v) return null;
+    const y = p.y + this.BODY_Y;
+    return new THREE.Line3(V(p.x + v.dir.x * v.a, y, p.z + v.dir.z * v.a), V(p.x + v.dir.x * v.b, y, p.z + v.dir.z * v.b));
+  }
+
+  // How far the drawing goes into furniture and the room's standing things there.
+  visualPen(p) {
+    const seg = this.visualSeg(p);
+    if (!seg) return 0;
+    let worst = this.world.penetration(seg, this.VR);
+    for (const b of this.blockers) {
+      if (p.y >= b.y + b.h) continue;
+      const q = seg.closestPointToPoint(V(b.x, seg.start.y, b.z), true, V());
+      worst = Math.max(worst, b.r + this.VR - Math.hypot(q.x - b.x, q.z - b.z));
+    }
+    return worst;
+  }
+
+  easeClear(dt) {
+    if (this.visualPen(this.pos) < 0.004 * this.S) return;
+    const seg = this.visualSeg(this.pos), was = seg.getCenter(V());
+    this.world.pushOut(seg, this.VR, 4);
+    for (const b of this.blockers) {
+      if (this.pos.y >= b.y + b.h) continue;
+      const q = seg.closestPointToPoint(V(b.x, seg.start.y, b.z), true, V());
+      const away = V(q.x - b.x, 0, q.z - b.z), d = away.length(), over = b.r + this.VR - d;
+      if (over > 0 && d > 1e-6) { away.multiplyScalar(over / d); seg.start.add(away); seg.end.add(away); }
+    }
+    const step = seg.getCenter(V()).sub(was).setY(0).multiplyScalar(Math.min(1, 6 * dt));
+    if (step.lengthSq() < 1e-12) return;
+    const x = this.pos.x + step.x, z = this.pos.z + step.z;
+    if (this.fits(x, this.pos.y, z, this.heading)) { this.pos.x = x; this.pos.z = z; }
   }
 
   blocked(x, z, y = this.pos.y) {
@@ -171,6 +213,8 @@ export class CatBody {
       // The map passes headroom of exactly one cat height; walking allows a hair
       // less so a route under a low bed is never refused by rounding.
       if (this.world.clearance(next.x, Math.max(g.y, this.pos.y) + 0.03 * S, next.z, this.CAT_H) < 0.96 * this.CAT_H) continue;
+      // Nor a step that takes the drawing (its tail, its head) further into furniture.
+      if (this.visual && this.visualPen(V(next.x, g.y, next.z)) > Math.max(0.006 * S, this.visualPen(this.pos) + 0.002 * S)) continue;
       return { x: next.x, z: next.z, y: g.y, normal: g.normal, drop: dy < -this.FALL_SNAP };
     }
     return null;
@@ -596,6 +640,9 @@ export class CatBody {
         if (this.mode === 'ground' && !this.prep) this.walk(dt, wish || V(), wish ? null : face, easy);
         if (this.prep) this.gathering(dt, motion);
       }
+      // A drawing that now reaches into furniture (it turned round, it sat
+      // down) eases the body clear, unless the script holds it where it is.
+      if (this.mode === 'ground' && this.visual && !this.pinned) this.easeClear(dt);
     }
     if (this.hop) {
       this.hop.t += dt;

@@ -4,14 +4,15 @@
 // collision mesh by picking points of the painting (verify/pick.cjs).
 
 // Speeds (scene units a second) follow the filmed gaits, so the legs keep
-// their own rhythm with the paws planted: a grown cat's walk (walkv2) covers
-// 0.38 of its standing height a step cycle at about 1.6 cycles a second; the
-// kitten's crouched creep (kcrawlv) 0.39 at under 2. Running, until a trot is
-// filmed, is the same walk hurried to about 3 cycles a second.
+// their own rhythm with the paws planted: a grown cat's walk (walkx) covers
+// 0.67 of its standing height a step cycle, about once a second at this pace;
+// its trot (trotx) 0.47, about three times a second running; the kitten's
+// walk (kwalkx) 0.66 about once a second, its crouched scurry (kcrawlx) 0.43
+// under three times a second running.
 export const STAGES = {
   kitten: { size: 0.6, maxUp: 0.3, walk: 0.11, run: 0.17, voice: 'kitten', tooHigh: '还太小了，跳不上去。' },
-  young: { size: 0.8, maxUp: 0.62, walk: 0.13, run: 0.24, voice: 'kitten', tooHigh: '再长大一点，就能跳上去了。' },
-  adult: { size: 1, maxUp: 0.98, walk: 0.15, run: 0.3, voice: 'adult', tooHigh: '太高了。' }
+  young: { size: 0.8, maxUp: 0.62, walk: 0.13, run: 0.3, voice: 'kitten', tooHigh: '再长大一点，就能跳上去了。' },
+  adult: { size: 1, maxUp: 0.98, walk: 0.15, run: 0.36, voice: 'adult', tooHigh: '太高了。' }
 };
 
 // filter: on the painting; mul / soft: colour washes (multiply, soft-light);
@@ -816,8 +817,8 @@ export const ACTS = [
     grade: 'day',
     music: 'swan',
     stage: 'adult',
-    // The long run through the pages: a third quicker than the house's hurry.
-    pace: 1.3,
+    // The long run through the pages: a little quicker than the house's.
+    pace: 1.15,
     zoomMin: 1,
     spawn: { at: [-1.2, 0, -0.45], heading: Math.PI / 2 },
     snow: {

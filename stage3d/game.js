@@ -86,6 +86,8 @@ catHolder.add(cat.root);
 scene.add(catHolder);
 if (cat.shade) scene.add(cat.shade);
 const body = new CatBody(cat.root);
+// The drawn cat collides by what it shows across the picture, tail and all (catmove.js visualSeg).
+if (cat.span) body.visual = cat.span;
 
 // Snow settles on the cat's head and back as the blizzard goes on; the fur
 // under it stays visible at the edges (drawn by catlook.js).
@@ -347,6 +349,8 @@ const camInv = new THREE.Quaternion(), camLocal = V(), camFocus = V(), camLead =
 // the camera widening and turning as far as the shot allows: a place waiting
 // for a tap, and whoever the moment is about (the hand at the cage door).
 const FRAME = { x: 0.8, y: 0.66, pad: 0.03 };
+// How fast a scripted gait goes against the walk (catmove.js walkSpeed).
+const GAIT_PACE = { crawl: 0.6 };
 const attention = new Set();
 function framePoints() {
   const out = [];
@@ -1568,14 +1572,16 @@ async function pairUp(at) {
   await addStrip('pair', 'kkcurl', at, { hidden: true });
   const f = figures.get('pair');
   f.onceAt = gameTime;
-  figures.show('pair', 1.2);
+  // A quick change, not a slow dissolve: two drawings fading through each
+  // other read as a double exposure.
+  figures.show('pair', 0.18);
   catHolder.visible = false;
-  for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 1.2);
+  for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 0.18);
 }
 function unpair() {
-  figures.hide('pair', 0.4);
+  figures.hide('pair', 0.18);
   catHolder.visible = true;
-  if (sis.now) figures.show(`sis-${sis.now}`, 0.4);
+  if (sis.now) figures.show(`sis-${sis.now}`, 0.18);
 }
 // The hand: the 2D game's arm (3 drawings, palm up, the sleeve to the right).
 // The cupped palm, where the kitten sits, measured on the drawing from its
@@ -1649,7 +1655,11 @@ Object.assign(D, {
   hand,
   peek(at) { peekAt = at ? V(...at) : null; peekEl.classList.toggle('show', Boolean(at)); placePeek(); },
   catHidden(on) { catHolder.visible = !on; },
-  gait(name) { gaitNow = name; },
+  // A gait of its own: creeping low goes slower than walking (the filmed creep's own pace).
+  gait(name) {
+    gaitNow = name;
+    body.walkSpeed = body.stage.walk * body.S * (body.pace ?? 1) * (GAIT_PACE[name] ?? 1);
+  },
   visitors(state) { visitorsEl.className = state || ''; },
   async leapTo(p) { const q = Array.isArray(p) ? p : p.toArray(); await D.leap(q); }
 });
@@ -2622,6 +2632,8 @@ function update(dt) {
     motion.curl = 1;
   } else {
     body.urgent = Boolean(blizzard?.active);
+    // A scripted pose or scene holds the body where the script put it.
+    body.pinned = Boolean(pose) || (game.busy && !game.free);
     motion = body.update(dt, gameTime, wish, body.goal ? null : faceTo ?? turnToSee, faceTo === null);
   }
   poseHints(motion, dt);
