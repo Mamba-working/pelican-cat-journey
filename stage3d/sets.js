@@ -18,6 +18,33 @@ function texture(url) {
   }, undefined, reject));
 }
 
+// What the painting shows at a world point, and its light overall, for the
+// drawn figures standing in it: read as a cached painting is read
+// (backdrop.js lightAt, average), from a small copy of the picture.
+function paintLighting(image, P) {
+  const W = 160, H = Math.max(2, Math.round((160 * P.size[1]) / P.size[0]));
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.drawImage(image, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data;
+  const sum = [0, 0, 0];
+  for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += px[i + k];
+  const avg = sum.map((v) => v / (px.length / 4) / 255);
+  return {
+    average(out) { out.setRGB(...avg); return true; },
+    lightAt(p, out) {
+      const z = Math.max(P.eye[2] - p.z, 1e-3);
+      const u = (P.c[0] + (P.f * (p.x - P.eye[0])) / z) / P.size[0], v = (P.c[1] - (P.f * (p.y - P.eye[1])) / z) / P.size[1];
+      const x = THREE.MathUtils.clamp(Math.round(u * W - 0.5), 0, W - 1), y = THREE.MathUtils.clamp(Math.round(v * H - 0.5), 0, H - 1);
+      const i = (y * W + x) * 4;
+      out.setRGB(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
+      return true;
+    }
+  };
+}
+
 // The painting as seen from `eye`, looking down -z: a world point lands on
 // the painting's pixel (c + f * x / -z, c - f * y / -z).
 function projected(map, P) {
@@ -135,7 +162,9 @@ export const CAGE = {
   bowls: [[1.114, -2.338, 0.242, 0.265], [1.598, -2.338, 0.228, 0.265]],
   yarn: [1.199, 0.1, -1.411, 0.1],
   // The door in the front bars: its hinge on the left, 73 cm wide, 76 cm high.
-  door: { x0: -0.051, x1: 0.681, top: 0.76 }
+  door: { x0: -0.051, x1: 0.681, top: 0.76 },
+  // The front bars: how far apart, and one of them (x) to line the rest up on.
+  bars: { gap: 0.0676, at: -0.153 }
 };
 
 export async function buildCage() {
@@ -191,8 +220,11 @@ export async function buildCage() {
   add(new THREE.SphereGeometry(yr, 20, 14).translate(yx, yy, yz));
 
   // The front bars, and the door in them (a hinged group of its own).
-  const bars = [], doorBars = [], D = C.door, z = C.front, top = 0.9, R = 0.003, GAP = 0.05;
-  for (let x = -1.3; x <= 1.3; x += GAP) {
+  // The bars stand where the sister's drawing holds two of them as she clings
+  // at the door (story.js CAGE.sisDoor; her drawn rods, 7.2 cm apart at her
+  // depth, seen from the eye): the real bars run over the drawn ones.
+  const bars = [], doorBars = [], D = C.door, z = C.front, top = 0.9, R = 0.003, GAP = C.bars.gap;
+  for (let x = C.bars.at - Math.ceil((C.bars.at + 1.3) / GAP) * GAP; x <= 1.3; x += GAP) {
     if (x > D.x0 - 0.004 && x < D.x1 + 0.004) continue;
     bars.push({ a: [x, 0, z], b: [x, top, z], r: R });
   }
@@ -230,6 +262,7 @@ export async function buildCage() {
     // 0 shut, 1 open (swung out toward the camera about its hinge).
     open(k) { openTo = k; },
     get opened() { return open; },
+    lighting: paintLighting(map.image, C),
     light(k) { mat.uniforms.tint.value.setRGB(1 + 0.08 * k, 1 + 0.05 * k, 1 + 0.02 * k); },
     update(dt) {
       open += (openTo - open) * (1 - Math.exp(-2.2 * dt));

@@ -33,16 +33,21 @@ const SETS = {
 // tools/pack_atlas.py, sprites/atlas/), by view. Stretching and sitting down
 // are MAGI-2 videos of the same drawings (tools/video_to_anim.py). A pose found here is drawn
 // from the atlas; anything else still from the strips above.
+// The filmed run is a bound (the hind legs push off together and the body
+// folds and stretches): it reads as a rabbit's hop. Until a trot is filmed,
+// running is the filmed walk at a brisker pace, its paws still kept planted.
 const ATLAS = {
-  side: { walk: 'walkv2', run: 'runv', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv' },
-  front: { walk: 'walkfrontv', run: 'runfrontv' },
+  side: { walk: 'walkv2', run: 'walkv2', idle: 'idlev', sit: 'sitidlev', lick: 'groom12', curl: 'sleep8', stretch: 'stretchv', eat: 'eatv', drink: 'drinkv', dig: 'digv', knead: 'knead8', jump: 'jumpup12', gather: 'jumpup12', tap: 'tap2v', lookup: 'lookupv', collapse: 'collapsev', sniff: 'sniffv', shiver: 'shiverv' },
+  front: { walk: 'walkfrontv', run: 'walkfrontv' },
   back: { walk: 'walkbackv', run: 'walkbackv' }
 };
 // Which way an atlas drawing faces across the picture (1: right), when not right.
 const FACE = { walkfront12: -1 };
 // The kitten's own filmed actions (chapter 1), drawn as big as the grown cat's
 // in the atlas and made small by the body's size, as its strips are.
-const ATLAS_KITTEN = { side: { crawl: 'kcrawlv', tap: 'ktap2v' } };
+// The timid kitten goes low whatever its pace: the filmed creep walks it, and
+// run, it scurries in the same crouch (the drawn kitten run is a rabbit's hop).
+const ATLAS_KITTEN = { side: { crawl: 'kcrawlv', walk: 'kcrawlv', run: 'kcrawlv', tap: 'ktap2v' } };
 // Played once before a pose's loop when the cat was on its feet: sitting
 // down before sitting, or before washing (it washes sitting).
 const INTRO = { sit: 'sitdownv', lick: 'sitdownv' };
@@ -66,19 +71,30 @@ const GAITS = new Set(['walk', 'run', 'crawl', 'shiver']);
 // halfway between (by ratio) keeps either gait's legs within 2.8 times their
 // filmed rate. The kitten's drawn gaits are closer together.
 const RUN_PACE = { adult: 0.78, young: 0.78, kitten: 1.2 };
-// Toward or away from the camera the walking drawings also serve the run; a
-// longer stride there keeps the legs from spinning (paws sliding in depth hardly show).
-const RUN_STRIDE = { walkfront12: 1.4, walkback12: 1.4, walkfrontv: 1.6, walkbackv: 2.0 };
+// Toward or away from the camera the old drawn walks also served the run; a
+// longer stride kept their eight drawings from spinning.
+const RUN_STRIDE = { walkfront12: 1.4, walkback12: 1.4 };
 // The floor's shade on the paws (as the standees: how dark at the soles, how
 // much of the floor's colour, how high in model units) and the side light.
 const FEET = { dark: 0.78, colour: 0.3, reach: 0.11 }, SIDE = 0.14;
 // The room's light on the whole cat, from the floor round it: brighter in the
-// sun, darker in the shade, a little of its colour.
-const ROOM = { colour: 0.35, lo: 0.72, hi: 1.02 };
+// sun, darker in the shade, a little of its colour; and the colour of the
+// whole picture's light (SCENE), so the grey fur takes the room's warmth.
+const ROOM = { colour: 0.35, lo: 0.72, hi: 1.02 }, SCENE = 0.5;
+// The key light's modelling on the drawing's rounded edges (fraction), and the
+// floor's light thrown up onto the belly and legs.
+const KEY = { base: 0.18, lean: 0.2 }, BOUNCE = 0.12;
+// The shadow from the drawing: how dark the contact under the paws and the
+// cast along the key light may get, and its colour (a warm dark, multiplied
+// into the floor so the painting's own colour stays under it).
+const SHADE = { contact: 0.85, cast: [0.24, 0.32], dark: [0.4, 0.3, 0.25], span: 3.4 };
 // A slow loop holds each drawing and dissolves into the next over its last
 // moments (seconds); a change of pose or view dissolves as quickly.
 const DISSOLVE = 0.12;
 const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+// Measurement knob: oldlook draws the cat as before the room's light and the
+// drawing's shadow (to compare).
+const OLD_LOOK = new URLSearchParams(location.search).has('oldlook');
 const clamp = THREE.MathUtils.clamp;
 
 // The depth the card is drawn at is pulled toward the camera along each
@@ -122,9 +138,10 @@ const look = `
     return mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), mixB);
   }`;
 const fragmentShader = `
-  uniform float opacity, soft, side, mirror, wrap, snow;
+  uniform float opacity, soft, side, mirror, wrap, snow, keyK;
   uniform vec4 feet;
-  uniform vec3 tint;
+  uniform vec3 tint, key, bounce, lampRim, lampFill;
+  uniform vec2 lampDir;
   uniform vec3 lift;
   uniform sampler2D paint;
   uniform mat3 M;
@@ -140,7 +157,24 @@ const fragmentShader = `
     // of the room lights the near flank.
     float up = vUv.y * card.y - card.z;
     e *= mix(vec3(1.0), feet.rgb, 1.0 - smoothstep(0.0, feet.a, up));
-    e *= 1.0 + side * (vUv.x * 2.0 - 1.0) * mirror;
+    // The room's key light on a body with volume: the drawing's outline read
+    // as a pillow (its matte, blurred, gives the slope), lit from where the
+    // room is brightest. Flat fur inside keeps its own drawn light; the edges
+    // turned to the light catch it, the far ones fall into shade.
+    if ((keyK > 0.0 || lampRim.r + lampRim.g > 0.0) && a > 0.02) {
+      float r = 0.04;
+      float gx = (coverAt(vec2(r, 0.0)) - coverAt(vec2(-r, 0.0))) + 0.5 * (coverAt(vec2(2.0 * r, 0.0)) - coverAt(vec2(-2.0 * r, 0.0)));
+      float gy = (coverAt(vec2(0.0, r)) - coverAt(vec2(0.0, -r))) + 0.5 * (coverAt(vec2(0.0, 2.0 * r)) - coverAt(vec2(0.0, -2.0 * r)));
+      vec3 n = normalize(vec3(-gx * mirror, -gy, 0.9));
+      e *= 1.0 + keyK * dot(n.xy, key.xy);
+      // A lamp near it (game.js lampLight) catches the edges turned toward it, in its colour.
+      float f = max(0.0, dot(n.xy, lampDir));
+      e = 1.0 - (1.0 - e) * (1.0 - lampRim * f * f);
+    }
+    // ... and what of it falls on the near side, flat.
+    e = 1.0 - (1.0 - e) * (1.0 - lampFill);
+    // Light thrown up from the floor onto the belly and legs, in its colour.
+    e = 1.0 - (1.0 - e) * (1.0 - bounce * (1.0 - smoothstep(0.0, 0.3, up)));
     if (snow > 0.001 && a > 0.5) {
       // Snow settles on what faces up: fur with nothing just above it (the
       // back, the head, the top of the tail), thicker as more falls, broken
@@ -181,6 +215,62 @@ const depthShader = `
   void main() {
     if (both().a < 0.5) discard;
     gl_FragColor = vec4(0.0);
+  }`;
+// The cat's shadow on the floor, made from the drawing shown now (a quad
+// lying under it, x along the picture, y away from the camera, model units
+// from the paws' spot): the parts of the drawing close to the floor darken it
+// most (a planted paw leaves a dark spot, a lifted one fades from it, the
+// belly a softer band), spread a body's depth; and the drawing laid down along
+// the room's key light, softer the higher the part that throws it.
+const shadeVertex = `
+  varying vec2 vQ;
+  uniform vec2 span;
+  void main() {
+    vQ = (uv - 0.5) * span;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const shadeFragment = `
+  uniform sampler2D mapA;
+  uniform vec4 rectA, fitA;
+  uniform vec2 offA;
+  uniform float mirror, depthAt, depthSpread, graze, contact, castK, height, rise;
+  uniform vec3 toLight, dark;
+  varying vec2 vQ;
+  float cover(vec2 m) {
+    m.y -= rise;
+    vec2 uv = vec2(m.x * mirror * fitA.x * fitA.w + offA.x, m.y * fitA.y + offA.y);
+    float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+    return texture2D(mapA, rectA.xy + clamp(uv, 0.0, 1.0) * rectA.zw).a * inside * step(0.0, m.y);
+  }
+  float near(float x) {
+    float h = height;
+    return cover(vec2(x, 0.012 * h)) + 0.8 * cover(vec2(x, 0.04 * h)) + 0.55 * cover(vec2(x, 0.08 * h))
+      + 0.35 * cover(vec2(x, 0.14 * h)) + 0.2 * cover(vec2(x, 0.22 * h));
+  }
+  void main() {
+    float x = vQ.x, t = -vQ.y;
+    float h = height;
+    // Contact: the drawing's foot of it, blurred along the picture, spread in depth.
+    float b = 0.025 * h;
+    float occ = (near(x) * 0.36 + (near(x - b) + near(x + b)) * 0.22 + (near(x - 2.0 * b) + near(x + 2.0 * b)) * 0.1) / 2.9;
+    // Seen from low, the floor toward the camera is a sliver: the contact is
+    // spread further that way (up to a few times), so it still reads.
+    float d = (t - depthAt) / (depthSpread * (t > depthAt ? graze : 1.0));
+    float c = clamp(occ * 1.25, 0.0, 1.0) * exp(-d * d) * contact;
+    // Cast: back along the light to the picture's plane, and what of the drawing is there.
+    float k = 0.0;
+    if (castK > 0.0 && toLight.z * t < 0.0) {
+      float lam = -t / toLight.z;
+      float y = lam * toLight.y, xs = x + lam * toLight.x;
+      if (y < 1.6 * h) {
+        float r = 0.008 * h + 0.09 * y;
+        k = (cover(vec2(xs, y)) * 0.4 + (cover(vec2(xs - r, y)) + cover(vec2(xs + r, y)) + cover(vec2(xs, y - r)) + cover(vec2(xs, y + r))) * 0.15);
+        k *= castK * (1.0 - smoothstep(0.6 * h, 1.6 * h, y));
+      }
+    }
+    float s = 1.0 - (1.0 - c) * (1.0 - k);
+    if (s < 0.004) discard;
+    gl_FragColor = vec4(mix(vec3(1.0), dark, s), 1.0);
   }`;
 
 export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figures }) {
@@ -232,7 +322,15 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
         // The page's texture is read when the frame is shown (it may have been let go and loaded again).
         return { page, px: [x, y, w, h], fw, fh, x0, y0, half: Math.max(Math.abs(x0), Math.abs(x0 + fw)), top: y0 + fh };
       });
-      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: STRIDE[name], face: FACE[name] ?? 1, jump: JUMP[name] };
+      // A measured gait (tools/root_motion.py): how far along the cycle each
+      // drawing's planted paws have been carried, in standing heights.
+      let root = null;
+      if (a.adv) {
+        const R = [0];
+        for (const v of a.adv) R.push(R[R.length - 1] + v / atlas.unit);
+        root = { R, total: R[R.length - 1] };
+      }
+      strips[name] = { name, atlas: true, group: a.group ?? 'core', frames, n: frames.length, fps: a.fps, loop: a.loop, stride: root ? root.total : STRIDE[name], root, face: FACE[name] ?? 1, jump: JUMP[name] };
     }
   }
   // A drawing to use now: an atlas action only once its group is in.
@@ -246,6 +344,8 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     offA: { value: new THREE.Vector2() }, offB: { value: new THREE.Vector2() },
     card: { value: new THREE.Vector3() },
     mixB: { value: 0 }, opacity: { value: 1 }, soft: { value: 0 }, pull: { value: 0 }, snow: { value: 0 },
+    key: { value: new THREE.Vector3(0, 0.55, 0.83) }, keyK: { value: 0 }, bounce: { value: new THREE.Color(0, 0, 0) },
+    lampRim: { value: new THREE.Color(0, 0, 0) }, lampFill: { value: new THREE.Color(0, 0, 0) }, lampDir: { value: new THREE.Vector2(0, 1) },
     tint: { value: new THREE.Color(1, 1, 1) },
     feet: { value: new THREE.Vector4(1, 1, 1, FEET.reach) },
     side: { value: 0 }, mirror: { value: 1 },
@@ -258,6 +358,19 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader, transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, ...mark });
   const depthMat = new THREE.ShaderMaterial({ uniforms: U, vertexShader, fragmentShader: depthShader, colorWrite: false, side: THREE.DoubleSide });
   const card = new THREE.Mesh(geo, mat);
+  // The floor's shadow from the drawing (the game lays it on the ground under the card).
+  const SU = {
+    mapA: U.mapA, rectA: U.rectA, fitA: U.fitA, offA: U.offA, mirror: U.mirror,
+    span: { value: new THREE.Vector2(1, 1) }, depthAt: { value: 0 }, depthSpread: { value: 0.1 }, graze: { value: 1 },
+    contact: { value: SHADE.contact }, castK: { value: 0 }, height: { value: STAND }, rise: { value: 0 },
+    toLight: { value: new THREE.Vector3(0.5, 0.7, -0.4) }, dark: { value: new THREE.Color(...SHADE.dark) }
+  };
+  const shade = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: SU, vertexShader: shadeVertex, fragmentShader: shadeFragment, transparent: true, depthWrite: false,
+    premultipliedAlpha: true, blending: THREE.MultiplyBlending, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc
+  }));
+  shade.renderOrder = 20;
+  shade.visible = false;
   const depth = new THREE.Mesh(geo, depthMat);
   // Before the splats in a live frame, like the standees, so the painting in front covers it.
   card.renderOrder = depth.renderOrder = -1;
@@ -277,7 +390,12 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
   const qParent = new THREE.Quaternion(), qYaw = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
   const probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color() };
   const feetTo = new THREE.Vector3(1, 1, 1), room = new THREE.Color(1, 1, 1), roomTo = new THREE.Color(1, 1, 1);
-  let sideTo = 0;
+  const keyTo = new THREE.Vector3(0, 0.55, 0.83), bounceTo = new THREE.Color(0, 0, 0), lightTo = new THREE.Vector3(0.3, 0.8, -0.42).normalize();
+  let castTo = SHADE.cast[0];
+  // Where the card stands on the floor this frame (for the shadow), and the floor's frame there.
+  const lay = { x: 0, z: 0, yaw: 0, scale: 1 }, basis = new THREE.Matrix4(), bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3();
+  probe.all = new THREE.Color();
+  let sideTo = 0, keyKTo = 0;
 
   // Which way the body points, seen from the camera: along the line of sight
   // (back or front) or across it, and to which side of the screen. Between
@@ -361,6 +479,29 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
     root,
     sprite: true,
     shadow,
+    shade: OLD_LOOK ? null : shade,
+    // Test only: what is drawn now.
+    get state() { return { pose: st.pose, strip: st.strip?.name, frame: st.frame, cycle: st.cycle, view: st.view, side: st.side, H: STAND * root.getWorldScale(tmp).y, stride: st.strip?.stride }; },
+    // The nearest lamp's light on it (game.js lampLight): rim colour, fill colour, its bearing on the screen.
+    lamp: OLD_LOOK ? null : { rim: U.lampRim.value, fill: U.lampFill.value, dir: U.lampDir.value },
+    // Lays the drawing's shadow on the floor under the card: the floor's
+    // height and normal there, how dark (the grade's share, less in the air).
+    layShade(groundY, normal, strength) {
+      const span = SHADE.span * STAND;
+      SU.span.value.set(span, span);
+      SU.rise.value = Math.max(0, here.y - groundY) / Math.max(lay.scale, 1e-6);
+      SU.contact.value = SHADE.contact * strength;
+      bx.set(Math.cos(lay.yaw), 0, -Math.sin(lay.yaw));
+      bz.copy(normal).normalize();
+      by.crossVectors(bz, bx).normalize();
+      bx.crossVectors(by, bz).normalize();
+      shade.quaternion.setFromRotationMatrix(basis.makeBasis(bx, by, bz));
+      shade.position.set(lay.x, groundY, lay.z).addScaledVector(bz, 0.004 * span * lay.scale);
+      shade.scale.set(span * lay.scale, span * lay.scale, 1);
+      const toCam = tmp.copy(cam).sub(shade.position).normalize();
+      SU.graze.value = clamp(0.45 / Math.max(0.05, Math.abs(toCam.dot(bz))), 1, 2.6);
+      shade.visible = root.visible !== false;
+    },
     // The atlas groups a chapter uses (besides core): loaded now, the others let go.
     async need(groups = []) {
       const want = new Set(['core', ...groups]);
@@ -394,7 +535,7 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       st.pose = pose;
       st.t += dt;
       const scale = root.getWorldScale(tmp).y, H = STAND * scale;
-      let f = 0, u = 0;
+      let f = 0, u = 0, lock = 0;
       if (pose === 'jump') {
         const air = motion.jump > 0.3 && motion.jump < 0.9;
         if (st.wasAir && !air && motion.jump >= 0.9) st.squash = 1;
@@ -406,11 +547,22 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       } else if (GAITS.has(pose) && s.stride) {
         // Distance over the drawn stride: the paws keep to the floor. Seen
         // from the side, only the way across the screen is drawn.
-        const stride = (pose === 'run' && RUN_STRIDE[s.name]) || s.stride;
+        const stride = (!s.root && pose === 'run' && RUN_STRIDE[s.name]) || s.stride;
         st.cycle += (moved * (st.view === 'side' ? Math.abs(st.across ?? 1) : 1)) / (stride * H);
-        const p = st.cycle * s.n;
-        f = Math.floor(p);
-        u = p - f;
+        if (s.root) {
+          // A measured gait: the drawing whose planted paws were carried back
+          // as far as the body has come, and the drawing held back by what the
+          // body went on past it, so the paw on the floor does not slide.
+          const R = s.root.R, d = (st.cycle - Math.floor(st.cycle)) * stride;
+          let i = 0;
+          while (i < s.n - 1 && R[i + 1] <= d) i++;
+          f = i;
+          lock = (d - R[i]) * H;
+        } else {
+          const p = st.cycle * s.n;
+          f = Math.floor(p);
+          u = p - f;
+        }
       } else if (motion.frame != null && s.atlas) f = clamp(motion.frame, 0, s.n - 1);
       else if (s.loop === false) f = Math.min(s.n - 1, Math.floor(st.t * s.fps));
       else {
@@ -446,14 +598,21 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
       root.getWorldQuaternion(qParent);
       card.quaternion.copy(qParent.invert().multiply(qYaw));
       // Gathering for a jump, the hindquarters shimmy side to side.
-      const wiggle = pose === 'gather' ? Math.sin(time * 26) * 0.012 * scale * (motion.wiggle ?? 0) : 0;
-      tmp.set(Math.cos(yaw) * wiggle + Math.sin(yaw) * end, 0, -Math.sin(yaw) * wiggle + Math.cos(yaw) * end).add(here);
+      // A planted paw held where it was put: the drawing stays back by what the body went past it.
+      const across = (pose === 'gather' ? Math.sin(time * 26) * 0.012 * scale * (motion.wiggle ?? 0) : 0) - lock * st.side;
+      tmp.set(Math.cos(yaw) * across + Math.sin(yaw) * end, 0, -Math.sin(yaw) * across + Math.cos(yaw) * end).add(here);
       const side = st.view === 'side';
-      shadow.x = here.x + Math.sin(yaw) * end * 0.5;
-      shadow.z = here.z + Math.cos(yaw) * end * 0.5;
+      shadow.x = here.x + Math.sin(yaw) * end * 0.5 + Math.cos(yaw) * across;
+      shadow.z = here.z + Math.cos(yaw) * end * 0.5 - Math.sin(yaw) * across;
       shadow.yaw = yaw;
       shadow.length = box.w * scale * (side ? 0.95 : 1.1);
       shadow.depth = H * (side ? 1.1 : 1.5);
+      lay.x = tmp.x;
+      lay.z = tmp.z;
+      lay.yaw = yaw;
+      lay.scale = scale;
+      SU.depthAt.value = -end / Math.max(scale, 1e-6);
+      SU.depthSpread.value = side ? 0.085 : 0.2;
       card.position.copy(root.worldToLocal(tmp));
       card.position.y -= below;
       // The room's light where it stands, looked up now and then and eased toward.
@@ -466,14 +625,34 @@ export async function makeSpriteCat({ base = 'sprites/', camera, backdrop, figur
           backdrop.lightAt(mid.clone().addScaledVector(right, -0.9 * H), probe.left);
           backdrop.lightAt(mid.clone().addScaledVector(right, 0.9 * H), probe.right);
           const l = lum(probe.left), r = lum(probe.right), g = Math.max(lum(probe.floor), 0.04);
-          sideTo = SIDE * clamp((3 * (r - l)) / Math.max(r + l, 0.1), -1, 1);
+          const lean = clamp((3 * (r - l)) / Math.max(r + l, 0.1), -1, 1);
+          sideTo = 0;
+          // The key light comes from the brighter side, from above; always a
+          // little modelling, more where the room is lit from one side.
+          keyTo.set(0.9 * lean, 0.55, 0.5).normalize();
+          keyKTo = OLD_LOOK ? 0 : KEY.base + KEY.lean * Math.abs(lean);
+          // The shadow falls away from the brighter side, and toward the camera
+          // (the windows and lamps of these rooms are mostly behind the cat).
+          lightTo.set(0.85 * lean, 0.8, -0.42).normalize();
+          castTo = SHADE.cast[0] + SHADE.cast[1] * Math.abs(lean);
           feetTo.set(...['r', 'g', 'b'].map((c) => FEET.dark * (1 + FEET.colour * (clamp(probe.floor[c] / g, 0.5, 1.8) - 1))));
           const bright = clamp(0.6 + 0.6 * g, ROOM.lo, ROOM.hi);
-          roomTo.setRGB(...['r', 'g', 'b'].map((c) => bright * (1 + ROOM.colour * (clamp(probe.floor[c] / g, 0.6, 1.6) - 1))));
+          // The light of the whole picture (its average, half its colour): a warm
+          // lamp-lit room warms the grey fur, a blue night cools it.
+          const sky = !OLD_LOOK && backdrop.average?.(probe.all) ? probe.all : null;
+          const sl = sky ? Math.max(lum(sky), 0.04) : 1;
+          roomTo.setRGB(...['r', 'g', 'b'].map((c) => bright * (1 + ROOM.colour * (clamp(probe.floor[c] / g, 0.6, 1.6) - 1)) * (sky ? 1 + SCENE * (clamp((0.5 * sky[c] + 0.5 * sl) / sl, 0.6, 1.6) - 1) : 1)));
+          bounceTo.setRGB(...['r', 'g', 'b'].map((c) => (OLD_LOOK ? 0 : BOUNCE) * clamp(probe.floor[c] / g, 0.5, 1.8) * clamp(g * 1.4, 0.25, 1)));
+          if (OLD_LOOK) sideTo = SIDE * lean;
         }
       }
       const k = 1 - Math.exp(-3 * dt);
       U.side.value += (sideTo - U.side.value) * k;
+      U.key.value.lerp(keyTo, k).normalize();
+      SU.toLight.value.lerp(lightTo, k).normalize();
+      SU.castK.value += (castTo - SU.castK.value) * k;
+      U.keyK.value += (keyKTo - U.keyK.value) * k;
+      U.bounce.value.lerp(bounceTo, k);
       U.feet.value.x += (feetTo.x - U.feet.value.x) * k;
       U.feet.value.y += (feetTo.y - U.feet.value.y) * k;
       U.feet.value.z += (feetTo.z - U.feet.value.z) * k;

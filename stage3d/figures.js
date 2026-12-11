@@ -65,6 +65,10 @@ const FEET = { dark: 0.76, colour: 0.3, reach: 0.12 };
 // lighter on one side and darker on the other, reached when one side of the
 // room is twice as bright as the other.
 const SIDE = 0.14;
+// The key light's modelling of a figure's rounded edges, the floor's light
+// thrown up onto its legs, and how much of the whole picture's colour it takes
+// (spritecat.js keeps the cat to the same).
+const KEY = { base: 0.16, lean: 0.18 }, BOUNCE = 0.1, SCENE = 0.5;
 
 // The cut-outs' edge pixels carry the colour of what they were cut from (a
 // bluish halo on the hair), and the transparent pixels round them are black,
@@ -189,6 +193,13 @@ const fragmentShader = `
   uniform vec4 feet;
   uniform float side;
   uniform float flip;
+  uniform float keyK;
+  uniform float aspect;
+  uniform vec3 key;
+  uniform vec3 bounce;
+  uniform vec3 lampRim;
+  uniform vec3 lampFill;
+  uniform vec2 lampDir;
   uniform float wrap;
   uniform float front;
   uniform sampler2D paint;
@@ -225,6 +236,24 @@ const fragmentShader = `
     // side lights the nearer flank.
     e *= mix(vec3(1.0), feet.rgb, feet.a > 0.0 ? 1.0 - smoothstep(0.0, feet.a, vH) : 0.0);
     e *= 1.0 + side * (vUv.x * 2.0 - 1.0) * flip;
+    // The room's key light on a rounded body: the outline read as a pillow
+    // (the matte's slope a little way in), lit from the room's brighter side;
+    // the light the floor throws up onto the legs, in its colour (spritecat.js).
+    if ((keyK > 0.0 || lampRim.r + lampRim.g > 0.0) && t.a > 0.02) {
+      vec2 lo = cell.xy, hi = cell.xy + cell.zw;
+      vec2 dx = vec2(0.035 / aspect * cell.z, 0.0), dy = vec2(0.0, 0.035 * cell.w);
+      float gx = texture2D(map, clamp(fuv + dx, lo, hi)).a - texture2D(map, clamp(fuv - dx, lo, hi)).a
+        + 0.5 * (texture2D(map, clamp(fuv + 2.0 * dx, lo, hi)).a - texture2D(map, clamp(fuv - 2.0 * dx, lo, hi)).a);
+      float gy = texture2D(map, clamp(fuv + dy, lo, hi)).a - texture2D(map, clamp(fuv - dy, lo, hi)).a
+        + 0.5 * (texture2D(map, clamp(fuv + 2.0 * dy, lo, hi)).a - texture2D(map, clamp(fuv - 2.0 * dy, lo, hi)).a);
+      vec3 n = normalize(vec3(-gx * flip, -gy, 0.9));
+      e *= 1.0 + keyK * dot(n.xy, key.xy);
+      // A lamp near it (game.js lampLight) catches the edges turned toward it, in its colour.
+      float f = max(0.0, dot(n.xy, lampDir));
+      e = 1.0 - (1.0 - e) * (1.0 - lampRim * f * f);
+    }
+    e = 1.0 - (1.0 - e) * (1.0 - lampFill);
+    e = 1.0 - (1.0 - e) * (1.0 - bounce * (1.0 - smoothstep(0.0, 0.22, vH)));
     if (wrap > 0.0 || front > 0.5) {
       // Where this pixel falls in the cached painting (the backdrop's remap).
       vec3 r = M * vec3((gl_FragCoord.xy / buf * 2.0 - 1.0) * cur, -1.0);
@@ -280,7 +309,7 @@ export class Figures {
     this.shared = { paint: P.map, M: P.M, cur: P.cur, base: P.base, bias: P.bias, atlas: backdrop.atlasMap, buf: { value: new THREE.Vector2(1, 1) }, wrap: { value: 0 }, lift: { value: new THREE.Vector3() } };
     this.wrapLevel = 0;
     this.cached = false;
-    this.probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color() };
+    this.probe = { floor: new THREE.Color(), left: new THREE.Color(), right: new THREE.Color(), all: new THREE.Color() };
     // Every picture is cleaned now, behind the loading screen, one after
     // another, so no beat waits for one.
     Object.entries(RIGS).reduce((chain, [name, rig]) => chain.then(() => clean(`assets/figures/${name}`, rig)).catch(() => {}), Promise.resolve());
@@ -335,6 +364,13 @@ export class Figures {
       feet: { value: new THREE.Vector4(1, 1, 1, spec.paint ? 0 : rig.feet ?? FEET.reach) },
       side: { value: 0 },
       flip: { value: 1 },
+      keyK: { value: 0 },
+      aspect: { value: aspect },
+      key: { value: new THREE.Vector3(0, 0.55, 0.83) },
+      bounce: { value: new THREE.Color(0, 0, 0) },
+      lampRim: { value: new THREE.Color(0, 0, 0) },
+      lampFill: { value: new THREE.Color(0, 0, 0) },
+      lampDir: { value: new THREE.Vector2(0, 1) },
       front: { value: 0 },
       rect: { value: new THREE.Vector4() },
       black: { value: new THREE.Vector4() },
@@ -387,7 +423,7 @@ export class Figures {
       state: { travel: 0, phase: 0, speed: 0, lean: 0 },
       block: spec.block || null,
       // The room's light on it, eased toward what the painting shows.
-      lit: !spec.paint && { feet: new THREE.Vector3(1, 1, 1), side: 0, at: -1, from: V() },
+      lit: !spec.paint && { feet: new THREE.Vector3(1, 1, 1), side: 0, at: -1, from: V(), key: new THREE.Vector3(0, 0.55, 0.83), keyK: 0, bounce: new THREE.Color(0, 0, 0), scene: new THREE.Color(1, 1, 1) },
       life: moves && Object.values(amount).some((v) => v > 0) && {
         rig, amount, seed,
         breath: (rig.lying ? 5.2 : 4.2) * (0.93 + 0.14 * seed),
@@ -474,6 +510,7 @@ export class Figures {
     f.holder.visible = visible;
     f.U.opacity.value = f.opacity;
     f.U.tint.value.copy(this.tint);
+    if (f.lit) f.U.tint.value.multiply(f.lit.scene);
     f.U.flip.value = f.flip;
     if (f.shadow) {
       f.shadow.position.set(f.pos.x, f.pos.y + 0.01, f.pos.z);
@@ -558,14 +595,27 @@ export class Figures {
       B.lightAt(mid.clone().addScaledVector(right, -half), P.left);
       B.lightAt(mid.clone().addScaledVector(right, half), P.right);
       const l = lum(P.left), r = lum(P.right), g = Math.max(lum(P.floor), 0.04);
-      T.side = SIDE * clamp((3 * (r - l)) / Math.max(r + l, 0.1), -1, 1);
+      const lean = clamp((3 * (r - l)) / Math.max(r + l, 0.1), -1, 1);
+      // The brighter side models the figure's rounded edges now (the key, below), not a flat ramp.
+      T.side = 0;
+      T.key.set(0.9 * lean, 0.55, 0.5).normalize();
+      T.keyK = KEY.base + KEY.lean * Math.abs(lean);
       T.feet.set(...['r', 'g', 'b'].map((c) => FEET.dark * (1 + FEET.colour * (clamp(P.floor[c] / g, 0.5, 1.8) - 1))));
+      T.bounce.setRGB(...['r', 'g', 'b'].map((c) => BOUNCE * clamp(P.floor[c] / g, 0.5, 1.8) * clamp(g * 1.4, 0.25, 1)));
+      // The light of the whole picture, half its colour: the room's warmth or the night's blue on the figure.
+      if (B.average?.(P.all)) {
+        const sl = Math.max(lum(P.all), 0.04);
+        T.scene.setRGB(...['r', 'g', 'b'].map((c) => 1 + SCENE * (clamp((0.5 * P.all[c] + 0.5 * sl) / sl, 0.6, 1.6) - 1)));
+      }
       if (T.at < 0) dt = Infinity;
       T.at = B.glances;
       T.from.copy(f.pos);
     }
     const k = 1 - Math.exp(-3 * dt);
     U.side.value += (T.side - U.side.value) * k;
+    U.key.value.lerp(T.key, k).normalize();
+    U.keyK.value += (T.keyK - U.keyK.value) * k;
+    U.bounce.value.lerp(T.bounce, k);
     U.feet.value.x += (T.feet.x - U.feet.value.x) * k;
     U.feet.value.y += (T.feet.y - U.feet.value.y) * k;
     U.feet.value.z += (T.feet.z - U.feet.value.z) * k;

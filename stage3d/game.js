@@ -84,6 +84,7 @@ const [cat] = await Promise.all([
 const catHolder = new THREE.Group();
 catHolder.add(cat.root);
 scene.add(catHolder);
+if (cat.shade) scene.add(cat.shade);
 const body = new CatBody(cat.root);
 
 // Snow settles on the cat's head and back as the blizzard goes on; the fur
@@ -268,6 +269,37 @@ function addGlow(g) {
   glows.set(g.id, { ...g, el, at: V(...(g.at || [0, 0, 0])), on: g.on ?? true, level: g.on === false ? 0 : 1 });
 }
 function clearGlows() { for (const g of glows.values()) g.el.remove(); glows.clear(); }
+// The lamps' light on a figure standing at `p` (its middle): of the glows
+// that light the room (`lamp`, how far they reach), the one strongest there,
+// as a rim on the edges turned toward it (its bearing on the screen) and, as
+// it comes round toward the camera, a flat fill on the near side.
+const lampTmp = V(), lampTo = V(), lampCam = V(), lampMid = V();
+function lampLight(p, out) {
+  out.rim.setRGB(0, 0, 0);
+  out.fill.setRGB(0, 0, 0);
+  const u = current?.S.unit ?? 1;
+  let best = 0, bestG = null;
+  for (const g of glows.values()) {
+    if (!g.lamp || g.level < 0.01) continue;
+    const d = g.at.distanceTo(p) / (g.lamp * u);
+    const k = (g.level * (g.strength ?? 0.8)) / (1 + 4 * d * d);
+    if (k > best) { best = k; bestG = g; }
+  }
+  if (!bestG || best < 0.02) return;
+  if (!bestG.rgb) {
+    const m = bestG.color.match(/[\d.]+/g).map(Number);
+    bestG.rgb = new THREE.Color(m[0] / 255, m[1] / 255, m[2] / 255);
+  }
+  const a = lampTmp.copy(p).project(camera), b = lampTo.copy(bestG.at).project(camera);
+  out.dir.set((b.x - a.x) * innerWidth, (b.y - a.y) * innerHeight);
+  if (out.dir.lengthSq() > 1e-6) out.dir.normalize();
+  // How far round toward the camera the lamp is, seen from the figure.
+  const front = lampTo.copy(bestG.at).sub(p).normalize().dot(lampCam.copy(camera.position).sub(p).normalize());
+  const k = Math.min(best, 1);
+  out.rim.copy(bestG.rgb).multiplyScalar(LAMP.rim * k * (1 - 0.6 * Math.max(0, front)));
+  out.fill.copy(bestG.rgb).multiplyScalar(LAMP.fill * k * Math.max(0, front + 0.3));
+}
+const LAMP = { rim: 0.75, fill: 0.16 };
 function updateGlows(dt, time) {
   for (const g of glows.values()) {
     if (g.follow === 'cat') g.at.set(body.pos.x, body.pos.y + 0.18 * (current.S.unit ?? 1), body.pos.z);
@@ -309,7 +341,22 @@ const cam = {
   // answers a little sooner, so a landing is caught up without a lurch.
   ease: { yaw: new SecondOrder(0.6, 1, 0), pitch: new SecondOrder(0.6, 1, 0.5), zoom: new SecondOrder(0.4, 1, 0) }
 };
-const camInv = new THREE.Quaternion(), camLocal = V(), camFocus = V(), camLead = V();
+const camInv = new THREE.Quaternion(), camLocal = V(), camFocus = V(), camLead = V(), camPt = V();
+// Whatever the player has to see stays in the middle of the frame with the
+// cat (shares of the half view, clear of the hint above and the keys below),
+// the camera widening and turning as far as the shot allows: a place waiting
+// for a tap, and whoever the moment is about (the hand at the cage door).
+const FRAME = { x: 0.8, y: 0.66, pad: 0.03 };
+const attention = new Set();
+function framePoints() {
+  const out = [];
+  for (const t of targets) {
+    const a = typeof t.anchor === 'function' ? t.anchor() : t.anchor;
+    if (a) out.push(Array.isArray(a) ? V(...a) : a);
+  }
+  for (const f of attention) { const p = f(); if (p) out.push(p); }
+  return out;
+}
 // The painting's own shape (a built scene can be wider than 16:9).
 const paintAspect = () => current?.S.aspect ?? PAINT_ASPECT;
 const fullZoom = () => Math.min(1, paintAspect() / camera.aspect);
@@ -506,7 +553,23 @@ function updateCamera(dt) {
   const least = Math.min(game.act?.zoomMin ?? ZOOM_MIN, fullZoom());
   // How much of the frame the cat should fill; a chapter can ask for closer (the kittens in the wide cage).
   const share = CAT_SHARE * (game.frameK ?? game.act?.catZoom ?? 1);
-  const zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * share * Tv0), least, fullZoom()) : fullZoom();
+  let zoomTo = follow ? clamp((body.CAT_H * 1.25) / (2 * dist * share * Tv0), least, fullZoom()) : fullZoom();
+  // The bearings the frame must hold: the cat's and those of what must be seen.
+  const pts = follow ? framePoints() : [];
+  const yawCat = -Math.atan2(local.x, -local.z), pitchCat = Math.atan2(local.y, Math.hypot(local.x, local.z));
+  let gy0 = yawCat, gy1 = yawCat, gp0 = pitchCat, gp1 = pitchCat;
+  for (const w of pts) {
+    const l = camPt.copy(w).sub(B.position).applyQuaternion(inv);
+    if (l.z > -1e-3) continue;
+    const yw = -Math.atan2(l.x, -l.z), pt = Math.atan2(l.y, Math.hypot(l.x, l.z));
+    gy0 = Math.min(gy0, yw); gy1 = Math.max(gy1, yw);
+    gp0 = Math.min(gp0, pt); gp1 = Math.max(gp1, pt);
+  }
+  if (pts.length) {
+    const needX = Math.tan((gy1 - gy0) / 2 + FRAME.pad) / (FRAME.x * Tv0 * camera.aspect);
+    const needY = Math.tan((gp1 - gp0) / 2 + FRAME.pad) / (FRAME.y * Tv0);
+    zoomTo = clamp(Math.max(zoomTo, needX, needY), least, fullZoom());
+  }
   const band = DEAD.zoom * narrow;
   cam.aimZoom = follow ? clamp(cam.aimZoom, zoomTo - band, zoomTo) : zoomTo;
   cam.zoom = clamp(cam.ease.zoom.update(dt, clamp(cam.aimZoom, least, fullZoom())), least, fullZoom());
@@ -515,13 +578,21 @@ function updateCamera(dt) {
   if (follow) {
     // Where the cat is, led toward where it goes by at most a share of the view.
     const halfX = Math.atan(Th), halfY = Math.atan(Tv);
-    const yawCat = -Math.atan2(local.x, -local.z), pitchCat = Math.atan2(local.y, Math.hypot(local.x, local.z));
     const yawTo = clamp(-Math.atan2(focus.x, -focus.z), yawCat - LEAD.view * halfX, yawCat + LEAD.view * halfX);
     const pitchTo = clamp(Math.atan2(focus.y, Math.hypot(focus.x, focus.z)), pitchCat - LEAD.view * halfY, pitchCat + LEAD.view * halfY);
     const wx = DEAD.x * halfX * narrow, wy = DEAD.y * halfY * narrow;
     const kx = KEEP.x * halfX, ky = KEEP.y * halfY;
-    cam.aimYaw = clamp(clamp(clamp(cam.aimYaw, yawTo - wx, yawTo + wx), yawCat - kx, yawCat + kx), -maxYaw, maxYaw);
-    cam.aimPitch = clamp(clamp(clamp(cam.aimPitch, pitchTo - wy, pitchTo + wy), pitchCat - ky, pitchCat + ky), -maxPitch, maxPitch);
+    let ay = clamp(clamp(cam.aimYaw, yawTo - wx, yawTo + wx), yawCat - kx, yawCat + kx);
+    let ap = clamp(clamp(cam.aimPitch, pitchTo - wy, pitchTo + wy), pitchCat - ky, pitchCat + ky);
+    if (pts.length) {
+      // Turned so every bearing is inside the safe part of the frame; when
+      // they cannot all be, centred between the outermost.
+      const rx = Math.atan(Th * FRAME.x) - FRAME.pad, ry = Math.atan(Tv * FRAME.y) - FRAME.pad;
+      ay = gy1 - rx <= gy0 + rx ? clamp(ay, gy1 - rx, gy0 + rx) : (gy0 + gy1) / 2;
+      ap = gp1 - ry <= gp0 + ry ? clamp(ap, gp1 - ry, gp0 + ry) : (gp0 + gp1) / 2;
+    }
+    cam.aimYaw = clamp(ay, -maxYaw, maxYaw);
+    cam.aimPitch = clamp(ap, -maxPitch, maxPitch);
   } else cam.aimYaw = cam.aimPitch = 0;
   cam.yaw = clamp(cam.ease.yaw.update(dt, cam.aimYaw), -maxYaw, maxYaw);
   cam.pitch = clamp(cam.ease.pitch.update(dt, cam.aimPitch), -maxPitch, maxPitch);
@@ -1223,7 +1294,7 @@ function target(anchor, { ring = 34 } = {}) {
   const el = document.createElement('div');
   el.className = 'tgt';
   el.style.setProperty('--r', `${ring}px`);
-  el.innerHTML = `<i></i><b>${PAW_SVG}</b>`;
+  el.innerHTML = `<i></i><b>${PAW_SVG}</b><u></u>`;
   document.body.appendChild(el);
   const t = { el, anchor, on: null, screen: null };
   el.addEventListener('pointerdown', (e) => {
@@ -1240,7 +1311,13 @@ function target(anchor, { ring = 34 } = {}) {
 function placeTarget(t) {
   const a = typeof t.anchor === 'function' ? t.anchor() : t.anchor;
   t.screen = a && toScreen(Array.isArray(a) ? V(...a) : a);
-  t.el.style.transform = t.screen ? `translate(${t.screen.x.toFixed(1)}px, ${t.screen.y.toFixed(1)}px)` : 'translate(-999px, 0)';
+  if (!t.screen) { t.el.style.transform = 'translate(-999px, 0)'; return; }
+  // Past the edge of what the shot can show: kept at the edge, an arrow pointing on to it.
+  const m = 48, x = clamp(t.screen.x, m, innerWidth - m), y = clamp(t.screen.y, m, innerHeight - m);
+  const off = Math.hypot(x - t.screen.x, y - t.screen.y) > 1;
+  t.el.classList.toggle('edge', off);
+  if (off) t.el.style.setProperty('--turn', `${Math.atan2(t.screen.y - y, t.screen.x - x).toFixed(3)}rad`);
+  t.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
 }
 function untarget(t) {
   if (!t || !targets.has(t)) return;
@@ -1446,7 +1523,9 @@ const sis = {
   async setup(at, flip = false) {
     for (const [pose, name] of Object.entries(sis.poses)) await addStrip(`sis-${pose}`, name, at, { flip, anchor: pose === 'cling' ? [0.5, 0.92] : [0.5, 0.97] });
     sis.now = null;
+    attention.add(sis.seen);
   },
+  seen: () => (sis.now && sis.fig()?.opacity > 0.1 ? sis.head() : null),
   fig: (pose = sis.now) => figures.get(`sis-${pose}`),
   // One drawing shown: looping, held on one frame, or played through once.
   pose(pose, { frame = null, once = false } = {}) {
@@ -1457,13 +1536,15 @@ const sis = {
       f.flip = prev.flip;
       figures.hide(`sis-${sis.now}`, 0.06);
     }
+    // Clinging, she faces out between two of the cage's bars, drawn holding them (never mirrored).
+    if (pose === 'cling') f.flip = 1;
     f.hold = frame;
     f.onceAt = once ? gameTime : null;
     figures.show(`sis-${pose}`, prev ? 0.06 : 0.6);
     sis.now = pose;
   },
   // Faces right (1) or left (-1) across the picture.
-  face(dir) { for (const p of Object.keys(sis.poses)) { const f = sis.fig(p); if (f) f.flip = dir; } },
+  face(dir) { for (const p of Object.keys(sis.poses)) { const f = sis.fig(p); if (f) f.flip = p === 'cling' ? 1 : dir; } },
   at: () => sis.fig()?.pos.toArray() ?? [0, 0, 0],
   head: () => { const p = sis.fig()?.pos; return p ? V(p.x, p.y + kittenH() * (sis.now === 'cling' ? 1.25 : 0.8), p.z) : V(); },
   async hop(to, { arc = 0.08, seconds = 0.5 } = {}) {
@@ -1480,7 +1561,7 @@ const sis = {
     await tween(sis.fig(), to, Math.hypot(to[0] - from.x, to[2] - from.z) / speed);
     sis.pose('paw', { frame: 0 });
   },
-  hide() { for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 0.4); sis.now = null; }
+  hide() { for (const p of Object.keys(sis.poses)) figures.hide(`sis-${p}`, 0.4); sis.now = null; attention.delete(sis.seen); }
 };
 // The two kittens as one drawing (curled together), and back again.
 async function pairUp(at) {
@@ -1497,19 +1578,22 @@ function unpair() {
   if (sis.now) figures.show(`sis-${sis.now}`, 0.4);
 }
 // The hand: the 2D game's arm (3 drawings, palm up, the sleeve to the right).
-// Its palm, where the kitten sits, is a fifth across and halfway up the drawing.
-const PALM = [-0.09, 0.36, 0.04];
+// The cupped palm, where the kitten sits, measured on the drawing from its
+// anchor (story.js carries the kitten at the same point).
+const PALM = [0.08, 0.55, 0.04];
 const hand = {
   async come(at, from, height = kittenH() * 1.55) {
     await addStrip('hand', 'arm', from, { hidden: true, anchor: [0.27, 0.94], shadow: 0.14, height });
     figures.get('hand').hold = 0;
     figures.show('hand', 0.8);
+    attention.add(hand.seen);
     await tween(figures.get('hand'), at, 2.2);
   },
+  seen: () => (figures.get('hand')?.opacity > 0.1 ? hand.palm() : null),
   palm: () => (figures.get('hand') ? figures.pointOn('hand', PALM, camera) : V()),
   answer(n) { const f = figures.get('hand'); if (f) f.hold = n % 3; },
   async lift(to, seconds = 2.6) { await tween(figures.get('hand'), to, seconds); },
-  leave() { figures.hide('hand', 1); }
+  leave() { figures.hide('hand', 1); attention.delete(hand.seen); }
 };
 // Two eyes in the dark of the little house, blinking now and then.
 const peekEl = document.createElement('div');
@@ -1679,6 +1763,9 @@ async function setupAct(act) {
   // The cat's drawings this chapter uses (atlas groups, besides core); the rest are let go.
   const drawings = cat.need?.(act.atlas ?? []);
   current = await loadScene(act.scene);
+  // A built scene lights the figures from its own painting; one with none
+  // (the album's pages) leaves them their drawn light.
+  backdrop.override = current.set ? current.set.lighting ?? { lightAt: () => false, average: () => false } : null;
   await drawings;
   for (const s of Object.values(loaded)) s.splat.visible = s === current;
   keepScenes(act);
@@ -1739,6 +1826,7 @@ async function playAct(index) {
   cam.lock = false;
   $('storm').style.opacity = '';
   for (const t of [...targets]) untarget(t);
+  attention.clear();
   things.clear();
   store.set({ ...store.get(), act: index });
   $('caption').classList.remove('show');
@@ -2590,6 +2678,16 @@ function update(dt) {
     }
     shadow.material.opacity = 0.9 * (1 - 0.7 * lift) * (gradeNow?.shadow ?? 1);
     shadow.visible = true;
+    // The drawn cat throws its own shadow, from the drawing it shows (spritecat.js).
+    if (cat.shade) {
+      cat.layShade(g.y, g.normal, gradeNow?.shadow ?? 1);
+      shadow.visible = false;
+    }
+    // Hidden (in the little house), it throws none.
+    if (!catHolder.visible) {
+      shadow.visible = false;
+      if (cat.shade) cat.shade.visible = false;
+    }
     // The lantern's pool, a little toward the painter, level: tilted with a
     // bump under the paws it would cut into the floor along a straight line.
     const L = gradeNow?.lantern;
@@ -2600,10 +2698,20 @@ function update(dt) {
     pool.scale.set(1.3 * k, 1.3 * k, 1);
     pool.material.opacity = lanternPool * (1 - 0.5 * lift);
     pool.visible = lanternPool > 0.005;
-  } else shadow.visible = pool.visible = false;
+  } else {
+    shadow.visible = pool.visible = false;
+    if (cat.shade) cat.shade.visible = false;
+  }
 
   updateSister(dt);
   figures.update(dt, gameTime, camera);
+  // The lamps on the cat and the figures.
+  if (cat.lamp) lampLight(lampMid.set(body.pos.x, body.pos.y + 0.5 * body.CAT_H, body.pos.z), cat.lamp);
+  for (const f of figures.all.values()) {
+    if (!f.U.lampRim || !f.holder.visible) continue;
+    f.lampOut ??= { rim: f.U.lampRim.value, fill: f.U.lampFill.value, dir: f.U.lampDir.value };
+    lampLight(lampMid.set(f.pos.x, f.pos.y + 0.5 * f.height, f.pos.z), f.lampOut);
+  }
   nodFigures(dt);
   updateCamera(dt);
   updateGlows(dt, gameTime);
@@ -2801,7 +2909,7 @@ if (testMode) {
 }
 
 window.__game = {
-  game, body, figures, camera, D, loaded, glows,
+  game, body, figures, camera, D, loaded, glows, cat, scene, renderer,
   get current() { return current; },
   pickAt,
   goToBeat,

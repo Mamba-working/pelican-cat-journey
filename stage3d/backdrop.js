@@ -322,6 +322,8 @@ export class Backdrop {
   // The painting's blurred colour where a world point falls in it (screen-ready
   // values 0..1), or false before the first capture.
   lightAt(point, out) {
+    // A scene built in code (sets.js) is read from its own painting.
+    if (this.override) return this.override.lightAt(point, out);
     if (!this.glance) return false;
     const [w, h] = GLANCE, p = point.clone().project(this.glanceCam);
     const fx = THREE.MathUtils.clamp((p.x * 0.5 + 0.5) * w - 0.5, 0, w - 1), fy = THREE.MathUtils.clamp((p.y * 0.5 + 0.5) * h - 0.5, 0, h - 1);
@@ -331,6 +333,20 @@ export class Backdrop {
       return ((at(0, 0) * (1 - ax) + at(1, 0) * ax) * (1 - ay) + (at(0, 1) * (1 - ax) + at(1, 1) * ax) * ay) / 255;
     });
     out.setRGB(c[0], c[1], c[2]);
+    return true;
+  }
+
+  // The light of the whole picture: the average of the glance.
+  average(out) {
+    if (this.override) return this.override.average(out);
+    if (!this.glance) return false;
+    if (this.averaged !== this.glances) {
+      const G = this.glance, sum = [0, 0, 0];
+      for (let i = 0; i < G.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += G[i + k];
+      this.mean = sum.map((v) => v / (G.length / 4) / 255);
+      this.averaged = this.glances;
+    }
+    out.setRGB(...this.mean);
     return true;
   }
 

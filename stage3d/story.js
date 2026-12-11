@@ -3,10 +3,15 @@
 // Positions are Atlas world units of each scene (Y up), measured on the
 // collision mesh by picking points of the painting (verify/pick.cjs).
 
+// Speeds (scene units a second) follow the filmed gaits, so the legs keep
+// their own rhythm with the paws planted: a grown cat's walk (walkv2) covers
+// 0.38 of its standing height a step cycle at about 1.6 cycles a second; the
+// kitten's crouched creep (kcrawlv) 0.39 at under 2. Running, until a trot is
+// filmed, is the same walk hurried to about 3 cycles a second.
 export const STAGES = {
-  kitten: { size: 0.6, maxUp: 0.3, walk: 0.2, run: 0.4, voice: 'kitten', tooHigh: '还太小了，跳不上去。' },
-  young: { size: 0.8, maxUp: 0.62, walk: 0.13, run: 0.6, voice: 'kitten', tooHigh: '再长大一点，就能跳上去了。' },
-  adult: { size: 1, maxUp: 0.98, walk: 0.15, run: 0.8, voice: 'adult', tooHigh: '太高了。' }
+  kitten: { size: 0.6, maxUp: 0.3, walk: 0.11, run: 0.17, voice: 'kitten', tooHigh: '还太小了，跳不上去。' },
+  young: { size: 0.8, maxUp: 0.62, walk: 0.13, run: 0.24, voice: 'kitten', tooHigh: '再长大一点，就能跳上去了。' },
+  adult: { size: 1, maxUp: 0.98, walk: 0.15, run: 0.3, voice: 'adult', tooHigh: '太高了。' }
 };
 
 // filter: on the painting; mul / soft: colour washes (multiply, soft-light);
@@ -418,10 +423,12 @@ const ENDING = {
 const DOOR_AT = HD(3.68, 1.5), DOOR_KNOCK = HD(3.86, 1.86, 0.2);
 const SUITCASE_AT = HD(3.15, 1.42);
 const BED_HER = HD(10.15, -0.28, 0.64), BED_HEAD = HD(10.6, -0.05, 0.66), PHONE_AT = HD(10.58, 0.08, 0.67), BY_PHONE = HD(10.4, -0.2, 0.65);
+// lamp: how far (scene units) its light reaches the figures and the cat,
+// as a rim on their edges turned toward it (game.js lampLight).
 const LAMPS = [
-  { id: 'lamp', at: [-5.55, 1.45, -3.55], color: 'rgba(255,196,120,0.95)', size: 0.34, strength: 0.75 },
-  { id: 'candle', at: [-2.97, 0.52, -2.84], color: 'rgba(255,206,130,0.95)', size: 0.12, strength: 0.9, flicker: 0.25 },
-  { id: 'bedroom', at: [-7.08, 2.27, -8.29], color: 'rgba(255,214,160,0.85)', size: 0.22, strength: 0.6 }
+  { id: 'lamp', at: [-5.55, 1.45, -3.55], color: 'rgba(255,196,120,0.95)', size: 0.34, strength: 0.75, lamp: 2.2 },
+  { id: 'candle', at: [-2.97, 0.52, -2.84], color: 'rgba(255,206,130,0.95)', size: 0.12, strength: 0.9, flicker: 0.25, lamp: 0.9 },
+  { id: 'bedroom', at: [-7.08, 2.27, -8.29], color: 'rgba(255,214,160,0.85)', size: 0.22, strength: 0.6, lamp: 2.0 }
 ];
 const SEATED = [
   { id: 'wu', src: 'people/wu-sofa.webp', frames: SOFA, at: HD(4.3, -1.8, 0.46), height: 0.78, anchor: [0.5168, 0.967], shadow: 0.45 },
@@ -567,7 +574,7 @@ export const ACTS = [
       await d.wait(1.6);
       // He creeps out, low.
       const tHand = d.target(() => d.hand.palm(), { ring: 40 });
-      d.hint('那只手在等它。点一下那只手');
+      d.hint('哥哥又躲回小木屋里了。那只手在等它，点一下那只手');
       await d.tapOn(tHand);
       d.hint('');
       d.peek(null);
@@ -597,7 +604,7 @@ export const ACTS = [
       d.untarget(tHand);
       d.hint('');
       await d.leapTo(d.hand.palm());
-      d.carry('hand', [-0.09, 0.36, 0.04]);
+      d.carry('hand', [0.08, 0.55, 0.04]);
       await d.wait(0.7);
       // Up, and out through the door. He looks back down at her.
       d.sis.hop(CAGE.sisDoor).then(() => d.sis.pose('cling'));
@@ -773,7 +780,7 @@ export const ACTS = [
       // Nobody answers. Nothing is said.
       await d.wait(4.5);
       await d.film('homecoming', { line: '后来，每天他下班回家，它都在门口等。' });
-      d.light({ id: 'phone', at: PHONE_AT, color: 'rgba(190,215,255,0.95)', size: 0.09, strength: 0.9, flicker: 0.1 });
+      d.light({ id: 'phone', at: PHONE_AT, color: 'rgba(190,215,255,0.95)', size: 0.09, strength: 0.9, flicker: 0.1, lamp: 0.6 });
       await d.beat({ id: 'phone', hint: '床上的手机亮了', verb: '看一看', at: BY_PHONE, label: PHONE_AT, radius: 0.3, dy: 0.3 });
       d.face(PHONE_AT);
       d.say('北京。', 2.6);
@@ -809,6 +816,8 @@ export const ACTS = [
     grade: 'day',
     music: 'swan',
     stage: 'adult',
+    // The long run through the pages: a third quicker than the house's hurry.
+    pace: 1.3,
     zoomMin: 1,
     spawn: { at: [-1.2, 0, -0.45], heading: Math.PI / 2 },
     snow: {
@@ -891,7 +900,7 @@ export const ACTS = [
       // Their window: the house at the end of the road, lit at the very end.
       { id: 'house', at: [24.0, 11.3, -39.7], color: 'rgba(255,214,150,0.95)', size: 0.1, strength: 0.9, flicker: 0.1, on: false },
       { id: 'halo', at: [24.0, 11.3, -39.7], color: 'rgba(255,186,120,0.6)', size: 0.3, strength: 0.45, flicker: 0.04, on: false },
-      { id: 'torch', at: ENDING.torch, color: 'rgba(255,226,170,0.95)', size: 0.16, on: false, strength: 0.9, rate: 0.6 },
+      { id: 'torch', at: ENDING.torch, color: 'rgba(255,226,170,0.95)', size: 0.16, on: false, strength: 0.9, rate: 0.6, lamp: 1.6 },
       { id: 'beam', at: ENDING.beam, color: 'rgba(255,214,160,0.55)', size: 0.5, on: false, strength: 0.5, rate: 0.5 }
     ],
     async script(d) {
@@ -930,7 +939,7 @@ export const ACTS = [
       await d.wait(1.2);
       // The hand scoops it up and lifts it.
       d.pose(null);
-      d.carry('hand', [-0.09, 0.36, 0.04]);
+      d.carry('hand', [0.08, 0.55, 0.04]);
       await d.hand.lift(ENDING.lifted, 1.6);
       await d.wait(1);
       d.wind(0.3);
